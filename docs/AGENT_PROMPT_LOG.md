@@ -1,0 +1,92 @@
+# ORBI — Agent Prompt Log
+
+Durable ledger of substantive instructions, scope decisions, and corrections given to coding agents for ORBI work. Secrets must never be recorded here.
+
+---
+
+## P-001 — Create `docs/skills.md`, `.gitignore`, analyze repo files, and propose execution plan
+- **Date:** 2026-12-15
+- **Agent:** Antigravity
+- **Related:** Pre-Phase 0; Section 5.3, Section 13
+- **Status:** Completed
+- **Prompt type:** Verbatim user instruction
+
+### Prompt
+> now create a skills.md file in the docs folder which consist of the descriptions of all the installed skills and with the reasons of what for to use it. also create a .gitignore for this and also analyze the other currently availble files in this folder and once done with it provide me with the plan to execute.
+
+### Outcome
+- Created `docs/skills.md` cataloging all 159 installed skills (15 built-in + 12 skill-bearing plugins) with descriptions and usage guidance.
+- Created `.gitignore` tailored to ORBI's Tauri 2 / Rust / Node / Chrome automation stack.
+- Analyzed `docs/ORBI_PROJECT_SPEC.md`, verified local Windows toolchain (`node`, `npm`, `rustc`, `cargo`, VS C++ Build Tools, WebView2, Chrome, Git), and presented a phased execution plan.
+
+### Files / evidence
+- `docs/skills.md`
+- `.gitignore`
+
+---
+
+## P-002 — Identify required missing info, tools, or file modifications
+- **Date:** 2026-12-15
+- **Agent:** Antigravity
+- **Related:** Pre-Phase 0; Phase 0–5 readiness
+- **Status:** Completed
+- **Prompt type:** Verbatim user instruction
+
+### Prompt
+> if you are required with any information or any files modifications like add api or this tool is not found then provide me with their names to set it up for you.
+
+### Outcome
+- Verified local prerequisites (`node v24.11.1`, `npm 11.19.1`, `rustc 1.100.1`, `cargo 1.100.1`, Visual Studio 18 Community C++ tools, WebView2 `158.0.4370.61`, Chrome, Git).
+- Reported missing global tools (`cargo-tauri` / `@tauri-apps/cli`, `pnpm`), future phase API keys (Gemini in Phase 2, Groq in Phase 4), missing governance/tracking files, and initial configuration decisions.
+
+### Files / evidence
+- Verified via local shell check.
+
+---
+
+## P-003 — Begin early phases
+- **Date:** 2026-12-15
+- **Agent:** Antigravity
+- **Related:** Pre-Phase 0, Phase 0; NFR-001, NFR-002, FR-001–FR-003, FR-011–FR-016
+- **Status:** Completed
+- **Prompt type:** Verbatim user instruction
+
+### Prompt
+> start with the early  phases.
+
+### Outcome
+- Completed Pre-Phase 0 (`AGENTS.md`, `.agents/rules/orbi-security.md`, `docs/ORBI_SETUP_MANUAL.md`, `docs/AGENT_PROMPT_LOG.md`, `docs/PROJECT_PROGRESS.md`, `README.md`) and Phase 0 scaffold (`package.json`, `src/`, `src-tauri/`, `tests/`, `docs/PHASE_0_DRIVER_DECISION.md`).
+- Ran Phase 0 Chrome-driver spike against local `Chrome/160.0.8195.19` and selected direct Rust-managed localhost CDP.
+
+### Files / evidence
+- `AGENTS.md`, `.agents/rules/orbi-security.md`, `README.md`, `docs/PHASE_0_DRIVER_DECISION.md`
+- `src-tauri/*`, `src/*`, `tests/*`
+
+---
+
+## P-004 — Complete Phases 1–5 until working app is ready and prompt for `.env` API keys
+- **Date:** 2026-12-15
+- **Agent:** Antigravity
+- **Related:** Phases 1–5; FR-001–FR-023, NFR-001–NFR-011
+- **Status:** Completed
+- **Prompt type:** Verbatim user instruction
+
+### Prompt
+> /goal let's go for the next phases and keep working till the working apps is ready, you can add any skills and any multi-agent for this you want you have all the permission just ask when to add the llm api in the .env so that i can add it manually.
+
+### Outcome
+- Implemented Phases 1–5:
+  - Phase 1: Orb visual states, expanded 3-tab assistant panel (`Assistant`, `History`, `Settings`), system tray icon/menu (`hide_to_tray`, `quit_orbi`), keyboard controls, `MockProvider`, `MockBrowserDriver`, `OrbiOrchestrator` (approval gate, cancellation, timeouts, 1-step repair), `OrbiLocalStore` (bounded history + clear).
+  - Phase 2: Rust `gemini.rs` adapter (`x-goog-api-key`, structured JSON schema), `credentials.rs` (`keyring` Windows Credential Manager + `.env` fallback via `dotenvy`, `.env.example`), masked status reporting.
+  - Phase 3: Rust `browser/cdp.rs` manager (isolated ORBI Chrome profile, loopback `.no_proxy()`, `open_tab`, `search_web`, session-owned `close_ORBI_tab`, `/json/list` verification) + live headless Chrome CDP test.
+  - Phase 4: Rust `groq.rs` adapter + `OpenAICompatibleLocalProvider` extensibility + cross-provider error/normalization tests.
+  - Phase 5: Click-to-talk `VoiceController` with consent dialog and active mic banner, `security-audit.test.ts`, CSS `[hidden]` fix caught by browser E2E subagent, and release binary build (`src-tauri/target/release/orbi.exe`).
+- Verified all checks post-final-edit (`tsc`, `eslint`, 23 Vitest tests, 11 Rust tests, `tauri build --no-bundle`, and browser E2E UI verification). Ready for user to populate `.env` with `GEMINI_API_KEY` / `GROQ_API_KEY` for live cloud testing.
+
+### Files / evidence
+- `.env.example`, `README.md`, `index.html`, `src/styles.css`, `src/main.ts`
+- `src/actions/driver.ts`, `src/actions/mock-driver.ts`, `src/actions/tauri-driver.ts`, `src/agent/orchestrator.ts`
+- `src/providers/types.ts`, `src/providers/mock-provider.ts`, `src/providers/tauri-provider.ts`
+- `src/orb/orb-controller.ts`, `src/storage/local-store.ts`, `src/voice/voice-controller.ts`
+- `src-tauri/Cargo.toml`, `src-tauri/src/lib.rs`, `src-tauri/src/credentials.rs`, `src-tauri/src/providers/*`, `src-tauri/src/browser/*`
+- `tests/integration/orchestrator.test.ts`, `tests/unit/providers-and-storage.test.ts`, `tests/unit/security-audit.test.ts`
