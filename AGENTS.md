@@ -24,4 +24,5 @@ This file distills durable, always-on rules from `docs/ORBI_PROJECT_SPEC.md` for
 ## 3. Required Session & Tracking Protocol
 - **Session start:** Read `AGENTS.md`, `docs/ORBI_PROJECT_SPEC.md`, `docs/PROJECT_PROGRESS.md`, and recent entries in `docs/AGENT_PROMPT_LOG.md`, and inspect actual files/tests before editing.
 - **Session end:** Update `docs/AGENT_PROMPT_LOG.md` and `docs/PROJECT_PROGRESS.md` with actual verified file changes, command outputs, and test/build results. Never mark a task `Completed` without running verification.
+- **Git push cadence:** After each completed phase or user-requested change passes verification, stage, commit cleanly (never committing `.env`, keys, or build artifacts), and push to `origin/main`.
 - **Human-only steps:** Do not attempt to create user accounts, retrieve personal API keys, or complete personal authentication flows. Document human steps in `docs/ORBI_SETUP_MANUAL.md`.

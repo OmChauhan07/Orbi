@@ -115,3 +115,21 @@ Durable ledger of substantive instructions, scope decisions, and corrections giv
 - `src-tauri/Cargo.toml`, `src-tauri/src/desktop/mod.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/providers/mod.rs`, `src-tauri/src/providers/gemini.rs`
 - `index.html`, `src/main.ts`, `src/actions/schema.ts`, `src/actions/driver.ts`, `src/actions/mock-driver.ts`, `src/actions/tauri-driver.ts`, `src/agent/orchestrator.ts`, `src/providers/types.ts`, `src/providers/mock-provider.ts`, `src/providers/tauri-provider.ts`
 - `tests/unit/schema.test.ts`, `tests/integration/orchestrator.test.ts`
+
+---
+
+## P-006 — Persist Git push-per-phase/change workflow rule
+- **Date:** 2026-12-15
+- **Agent:** Antigravity
+- **Related:** Section 9.1, Section 13; `AGENTS.md`
+- **Status:** Completed
+- **Prompt type:** Verbatim user instruction
+
+### Prompt
+> also git push after each given change or phases.
+
+### Outcome
+- Added the Git commit-and-push cadence rule to `AGENTS.md` Section 3 so verified changes are committed and pushed to `origin/main` after each completed phase or user-requested change.
+
+### Files / evidence
+- `AGENTS.md`, `docs/AGENT_PROMPT_LOG.md`
