@@ -1,0 +1,84 @@
+# ==============================================================================
+# ORBI (.gitignore)
+# Desktop AI browser agent (Tauri 2 + Rust + TypeScript/JS + Chrome driver)
+# ==============================================================================
+
+# --- Secrets, keys, and local environment config ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*credentials*.json
+*secret*.json
+secrets/
+
+# --- Node.js / Frontend build artifacts ---
+node_modules/
+dist/
+dist-ssr/
+build/
+.vite/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# --- Tauri 2 / Rust build artifacts ---
+# Note: Cargo.lock and src-tauri/capabilities/ should remain tracked.
+src-tauri/target/
+target/
+**/*.rs.bk
+*.pdb
+src-tauri/gen/schemas/
+
+# --- Browser automation, CDP, & Playwright artifacts ---
+.playwright/
+playwright-report/
+test-results/
+blob-report/
+playwright/.cache/
+.chrome-profile/
+chrome-user-data/
+tmp-profile/
+
+# --- ORBI local runtime data, preferences, & logs ---
+.orbi/
+orbi-data/
+*.db
+*.sqlite
+*.sqlite3
+*.log
+logs/
+
+# --- Test coverage & caches ---
+coverage/
+.nyc_output/
+.vitest/
+.eslintcache
+.cache/
+
+# --- Python tooling (if used for helper scripts) ---
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+
+# --- OS & Editor / IDE files ---
+.DS_Store
+Thumbs.db
+ehthumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+*~
