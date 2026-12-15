@@ -1,5 +1,6 @@
 pub mod browser;
 pub mod credentials;
+pub mod desktop;
 pub mod providers;
 
 use crate::browser::{
@@ -9,6 +10,10 @@ use crate::browser::{
 use crate::credentials::{
     ProviderCredentialStatus, ProviderKind, credential_status, delete_keyring_key,
     resolve_api_key, save_keyring_key,
+};
+use crate::desktop::{
+    AllowlistedAppId, DesktopLaunchResult, DesktopScanResult, open_allowlisted_desktop_app,
+    scan_visible_desktop,
 };
 use crate::providers::{
     GeneratePlanRequest, ProviderCommandError, ProviderConnectionResult, gemini, groq,
@@ -230,6 +235,22 @@ async fn browser_list_orbi_tabs(
     cdp.list_orbi_tabs().await
 }
 
+#[tauri::command]
+fn scan_desktop_apps() -> DesktopScanResult {
+    scan_visible_desktop()
+}
+
+#[tauri::command]
+async fn open_desktop_app(
+    app: tauri::AppHandle,
+    cdp: tauri::State<'_, CdpManager>,
+    app_id: AllowlistedAppId,
+) -> Result<DesktopLaunchResult, String> {
+    let profile = chrome_profile_dir(&app)?;
+    let headless = std::env::var("ORBI_CHROME_HEADLESS").as_deref() == Ok("1");
+    open_allowlisted_desktop_app(app_id, profile, &cdp, headless).await
+}
+
 fn toggle_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let visible = window.is_visible().unwrap_or(true);
@@ -299,7 +320,9 @@ pub fn run() {
             browser_ensure_ready,
             browser_open_tab,
             browser_close_orbi_tab,
-            browser_list_orbi_tabs
+            browser_list_orbi_tabs,
+            scan_desktop_apps,
+            open_desktop_app
         ])
         .run(tauri::generate_context!())
         .expect("error while running ORBI desktop application");

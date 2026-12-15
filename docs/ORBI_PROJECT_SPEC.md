@@ -729,3 +729,13 @@ When requirements conflict, prioritize:
 4. Existing repository conventions, provided they do not violate the above.
 
 If a requirement is unclear, do not invent a broad feature. Ask a focused question or propose a minimal safe interpretation.
+
+---
+
+## 16. Approved Scope Addendum (2026-12-15 — V1.1 Safe Desktop App Scan & Multi-Target Tab Splitting)
+
+Per explicit owner decisions on 2026-12-15:
+1. **Multi-target splitting:** Requests naming multiple web apps/sites (e.g., `"open supabase, firebase in a different tab"`) MUST count targets and emit separate `open_tab` (for known official URLs) or separate per-target `search_web` actions (never searching the literal user prompt sentence as a single query).
+2. **Safe desktop app scanning & allowlisted launch (`open_desktop_app`):**
+   - ORBI may scan currently visible Windows desktop applications (process name + window title via native Win32 `EnumWindows`—no screenshots, no webpage/document content capture, and no arbitrary mouse/keyboard injection).
+   - ORBI adds a 4th allowlisted tool `open_desktop_app` accepting only a fixed static `appId` enum (`chrome`, `vscode`, `notepad`, `calculator`, `terminal`, `explorer`, `edge`) mapped in Rust to known Windows executables/launchers after explicit plan approval.

@@ -213,4 +213,100 @@ describe("OrbiOrchestrator integration (Stories A, C, D, E, F & safety)", () => 
     expect(report.outcome).toBe("failed");
     expect(report.steps[0]?.detail).toContain("timed out");
   });
+
+  it("counts and splits multi-target 'open supabase, firebase in a different tab.' into separate tabs", async () => {
+    const driver = new MockBrowserDriver();
+    const provider = new MockProvider();
+    const orchestrator = new OrbiOrchestrator(driver);
+
+    const planned = await orchestrator.createPlan(
+      provider,
+      "open supabase, firebase in a different tab.",
+    );
+    expect(planned.kind).toBe("plan");
+    if (planned.kind !== "plan") return;
+
+    expect(planned.plan.summary).toContain("Detected 2 target(s)");
+    expect(planned.plan.actions).toHaveLength(2);
+    expect(planned.plan.actions[0]).toMatchObject({
+      tool: "open_tab",
+      args: { url: "https://supabase.com" },
+    });
+    expect(planned.plan.actions[1]).toMatchObject({
+      tool: "open_tab",
+      args: { url: "https://firebase.google.com" },
+    });
+
+    const run = await orchestrator.executeApprovedPlan(planned.plan, {
+      userRequest: "open supabase, firebase in a different tab.",
+      providerId: provider.id,
+      model: provider.model,
+    });
+    expect(run.outcome).toBe("completed");
+    const tabs = await driver.listOrbiTabs();
+    expect(tabs).toHaveLength(2);
+    expect(tabs.map((t) => t.url)).toEqual([
+      "https://supabase.com/",
+      "https://firebase.google.com/",
+    ]);
+  });
+
+  it("splits unknown multi-targets into separate per-item searches rather than searching the literal prompt", async () => {
+    const driver = new MockBrowserDriver();
+    const provider = new MockProvider();
+    const orchestrator = new OrbiOrchestrator(driver);
+
+    const planned = await orchestrator.createPlan(
+      provider,
+      "open supabase, mycustomsite in different tabs",
+    );
+    expect(planned.kind).toBe("plan");
+    if (planned.kind !== "plan") return;
+
+    expect(planned.plan.actions).toHaveLength(2);
+    expect(planned.plan.actions[0]).toMatchObject({
+      tool: "open_tab",
+      args: { url: "https://supabase.com" },
+    });
+    expect(planned.plan.actions[1]).toMatchObject({
+      tool: "search_web",
+      args: { query: "mycustomsite" },
+    });
+  });
+
+  it("scans running desktop apps and launches/focuses allowlisted desktop apps + Chrome tabs", async () => {
+    const driver = new MockBrowserDriver({ runningDesktopApps: ["vscode"] });
+    const provider = new MockProvider();
+    const orchestrator = new OrbiOrchestrator(driver);
+
+    const planned = await orchestrator.createPlan(
+      provider,
+      "open chrome and open supabase, firebase in separate tabs",
+    );
+    expect(planned.kind).toBe("plan");
+    if (planned.kind !== "plan") return;
+
+    expect(planned.desktopScan.runningAppIds).toContain("vscode");
+    expect(planned.plan.actions).toHaveLength(3);
+    expect(planned.plan.actions[0]).toMatchObject({
+      tool: "open_desktop_app",
+      args: { appId: "chrome" },
+    });
+    expect(planned.plan.actions[1]).toMatchObject({
+      tool: "open_tab",
+      args: { url: "https://supabase.com" },
+    });
+    expect(planned.plan.actions[2]).toMatchObject({
+      tool: "open_tab",
+      args: { url: "https://firebase.google.com" },
+    });
+
+    const run = await orchestrator.executeApprovedPlan(planned.plan, {
+      userRequest: "open chrome and open supabase, firebase in separate tabs",
+      providerId: provider.id,
+      model: provider.model,
+    });
+    expect(run.outcome).toBe("completed");
+    expect(await driver.listOrbiTabs()).toHaveLength(2);
+  });
 });

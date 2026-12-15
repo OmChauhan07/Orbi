@@ -3,12 +3,15 @@ import type {
   BrowserDriver,
   BrowserDriverStatus,
   CloseTabResult,
+  DesktopLaunchResult,
+  DesktopScanResult,
   OpenTabResult,
   OrbiTabInfo,
 } from "./driver";
+import type { AllowlistedDesktopAppId } from "./schema";
 
 /**
- * Live Windows Google Chrome CDP driver backed by Tauri Rust commands (Phase 3).
+ * Live Windows Google Chrome CDP & desktop scanner driver backed by Tauri Rust commands.
  */
 export class TauriBrowserDriver implements BrowserDriver {
   readonly name = "ChromeCDP";
@@ -31,5 +34,13 @@ export class TauriBrowserDriver implements BrowserDriver {
 
   async listOrbiTabs(): Promise<OrbiTabInfo[]> {
     return invoke<OrbiTabInfo[]>("browser_list_orbi_tabs");
+  }
+
+  async scanDesktopApps(): Promise<DesktopScanResult> {
+    return invoke<DesktopScanResult>("scan_desktop_apps");
+  }
+
+  async openDesktopApp(appId: AllowlistedDesktopAppId): Promise<DesktopLaunchResult> {
+    return invoke<DesktopLaunchResult>("open_desktop_app", { appId });
   }
 }

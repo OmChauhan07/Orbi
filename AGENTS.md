@@ -11,7 +11,8 @@ This file distills durable, always-on rules from `docs/ORBI_PROJECT_SPEC.md` for
 
 ## 2. Security, Safety & Tool Allowlist (Non-Negotiable)
 - **Model output is untrusted input:** Validate every model-generated plan envelope and action at runtime with **Zod** in TypeScript and typed validation in Rust.
-- **Strict V1 tool allowlist:** Only `open_tab`, `search_web`, and `close_ORBI_tab` (maximum 5 actions per plan, unique IDs, no extra/unknown fields).
+- **Strict tool allowlist:** Only `open_tab`, `search_web`, `close_ORBI_tab`, and `open_desktop_app` (strict static `appId` allowlist only—no raw executable paths or CLI args from model output; maximum 5 actions per plan, unique IDs, no extra/unknown fields).
+- **Safe desktop awareness:** Screen/app awareness reads only visible window titles & process names via native Win32 APIs (no screenshots, no arbitrary mouse/keyboard injection across apps).
 - **Tab ownership:** `close_ORBI_tab` may ONLY close tab IDs created and tracked by ORBI in the current session.
 - **URL allowlist:** Parse all URLs strictly and accept ONLY `https:` and `http:`. Reject `javascript:`, `data:`, `file:`, `chrome:`, and custom schemes.
 - **No dynamic code or arbitrary shell execution:** Never use `eval`, `new Function`, or model-generated shell/JS execution. Do not expose generic shell/process commands through Tauri capabilities.

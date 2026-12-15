@@ -48,10 +48,32 @@ describe("validateActionPlan", () => {
           args: { tabId: 42 },
           reason: "Close tab created by ORBI",
         },
+        {
+          id: "act-4",
+          tool: "open_desktop_app",
+          args: { appId: "chrome" },
+          reason: "Ensure Google Chrome is open",
+        },
       ],
     });
 
     expect(result.ok).toBe(true);
+  });
+
+  it("rejects non-allowlisted desktop app identifiers", () => {
+    const invalidDesktopApp = validateActionPlan({
+      summary: "Attempt disallowed app",
+      needsClarification: false,
+      actions: [
+        {
+          id: "act-1",
+          tool: "open_desktop_app",
+          args: { appId: "powershell" },
+          reason: "Not allowlisted",
+        },
+      ],
+    });
+    expect(invalidDesktopApp.ok).toBe(false);
   });
 
   it("rejects unknown tools, extra fields, duplicate IDs, and over-limit plans", () => {

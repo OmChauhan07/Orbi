@@ -23,7 +23,7 @@ export class ProviderError extends Error {
 }
 
 export interface ToolDefinition {
-  name: "open_tab" | "search_web" | "close_ORBI_tab";
+  name: "open_tab" | "search_web" | "close_ORBI_tab" | "open_desktop_app";
   description: string;
   parameters: Record<string, string>;
 }
@@ -33,6 +33,7 @@ export interface GeneratePlanInput {
   availableTools: ToolDefinition[];
   systemInstruction: string;
   orbiOpenTabIds?: number[];
+  runningDesktopApps?: string[];
   repairFeedback?: string;
 }
 

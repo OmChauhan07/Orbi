@@ -19,6 +19,8 @@ pub struct GeneratePlanRequest {
     pub system_instruction: String,
     pub available_tools: Vec<ToolDefinitionPayload>,
     pub orbi_open_tab_ids: Vec<u64>,
+    #[serde(default)]
+    pub running_desktop_apps: Vec<String>,
     pub repair_feedback: Option<String>,
 }
 
@@ -64,6 +66,14 @@ pub fn build_user_prompt(req: &GeneratePlanRequest) -> String {
                     .map(|id| id.to_string())
                     .collect::<Vec<_>>()
                     .join(", ")
+            }
+        ),
+        format!(
+            "Desktop apps currently visible on screen: {}",
+            if req.running_desktop_apps.is_empty() {
+                "none detected".to_string()
+            } else {
+                req.running_desktop_apps.join(", ")
             }
         ),
     ];

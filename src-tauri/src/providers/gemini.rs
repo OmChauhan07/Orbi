@@ -20,7 +20,7 @@ pub fn gemini_action_plan_schema() -> Value {
                     "type": "OBJECT",
                     "properties": {
                         "id": { "type": "STRING" },
-                        "tool": { "type": "STRING", "enum": ["open_tab", "search_web", "close_ORBI_tab"] },
+                        "tool": { "type": "STRING", "enum": ["open_tab", "search_web", "close_ORBI_tab", "open_desktop_app"] },
                         "reason": { "type": "STRING" },
                         "args": {
                             "type": "OBJECT",
@@ -28,7 +28,8 @@ pub fn gemini_action_plan_schema() -> Value {
                                 "url": { "type": "STRING" },
                                 "active": { "type": "BOOLEAN" },
                                 "query": { "type": "STRING" },
-                                "tabId": { "type": "INTEGER" }
+                                "tabId": { "type": "INTEGER" },
+                                "appId": { "type": "STRING", "enum": ["chrome", "vscode", "notepad", "calculator", "terminal", "explorer", "edge"] }
                             }
                         }
                     },

@@ -50,4 +50,5 @@
 - **Installer bundling note:** `tauri build` compiled `src-tauri/target/release/orbi.exe`, while WiX `.msi` download failed inside the sandboxed TLS proxy (`UnknownIssuer`). Run `npm run tauri build` directly on a standard network or install WiX/NSIS locally if an `.msi` installer is needed.
 
 ## Recent changes
-- 2026-12-15: Implemented Phases 1–5 (`src/`, `src-tauri/`, `tests/`, `.env.example`), verified `npm run check` (23/23 Vitest), `cargo test` (11/11 including live headless Chrome CDP), `tauri build --no-bundle` (`orbi.exe`), and browser UI E2E verification (`http://127.0.0.1:1420/`) including `[hidden]` CSS fix.
+- 2026-12-15: Added V1.1 multi-target tab splitting (`"open supabase, firebase in a different tab."`), Win32 visible desktop app scanning (`scan_desktop_apps`), and allowlisted `open_desktop_app` launcher.
+- 2026-12-15: Implemented Phases 1–5 (`src/`, `src-tauri/`, `tests/`, `.env.example`), verified `npm run check`, `cargo test`, `tauri build --no-bundle`, and browser UI E2E verification.

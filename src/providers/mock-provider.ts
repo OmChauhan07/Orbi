@@ -1,3 +1,4 @@
+import { MAX_V1_ACTIONS, parseSafeHttpUrl, type AllowlistedDesktopAppId } from "../actions/schema";
 import {
   ProviderError,
   type GeneratePlanInput,
@@ -7,15 +8,46 @@ import {
 
 const KNOWN_SERVICE_URLS: Record<string, string> = {
   claude: "https://claude.ai",
+  anthropic: "https://www.anthropic.com",
   chatgpt: "https://chatgpt.com",
+  openai: "https://platform.openai.com",
   gemini: "https://gemini.google.com",
+  supabase: "https://supabase.com",
+  firebase: "https://firebase.google.com",
+  vercel: "https://vercel.com",
+  netlify: "https://www.netlify.com",
+  notion: "https://www.notion.so",
+  linear: "https://linear.app",
+  figma: "https://www.figma.com",
   github: "https://github.com",
+  gitlab: "https://gitlab.com",
   google: "https://www.google.com",
   youtube: "https://www.youtube.com",
+  reddit: "https://www.reddit.com",
+  wikipedia: "https://www.wikipedia.org",
+  stackoverflow: "https://stackoverflow.com",
+  "stack overflow": "https://stackoverflow.com",
   langgraph: "https://langchain-ai.github.io/langgraph/",
   fastapi: "https://fastapi.tiangolo.com/",
   tauri: "https://v2.tauri.app/",
+  cloudflare: "https://www.cloudflare.com",
+  aws: "https://aws.amazon.com",
+  azure: "https://azure.microsoft.com",
+  docker: "https://www.docker.com",
+  npm: "https://www.npmjs.com",
+  pypi: "https://pypi.org",
+  mdn: "https://developer.mozilla.org",
 };
+
+const DESKTOP_APP_ALIASES: Array<{ pattern: RegExp; appId: AllowlistedDesktopAppId; label: string }> = [
+  { pattern: /\b(google\s+chrome|chrome)\b/i, appId: "chrome", label: "Google Chrome" },
+  { pattern: /\b(visual\s+studio\s+code|vs\s*code|vscode)\b/i, appId: "vscode", label: "VS Code" },
+  { pattern: /\bnotepad\b/i, appId: "notepad", label: "Notepad" },
+  { pattern: /\b(calculator|calc)\b/i, appId: "calculator", label: "Calculator" },
+  { pattern: /\b(windows\s+terminal|terminal|wt)\b/i, appId: "terminal", label: "Windows Terminal" },
+  { pattern: /\b(file\s+explorer|explorer)\b/i, appId: "explorer", label: "File Explorer" },
+  { pattern: /\b(microsoft\s+edge|edge)\b/i, appId: "edge", label: "Microsoft Edge" },
+];
 
 export interface MockProviderOptions {
   model?: string;
@@ -25,7 +57,75 @@ export interface MockProviderOptions {
 }
 
 /**
- * Deterministic offline LLM provider for Phase 1 UI/orchestrator verification and unit tests.
+ * Splits multi-target user commands (e.g., "open supabase, firebase in a different tab")
+ * into individual ordered targets without turning the full sentence into a search query.
+ */
+export function extractMultiTargets(rawRequest: string): {
+  mode: "open" | "search";
+  targets: string[];
+} {
+  const trimmed = rawRequest.trim();
+  const isSearchMode = /^\s*search\b/i.test(trimmed);
+
+  let cleaned = trimmed
+    .replace(/^(please\s+)?(can\s+you\s+)?/i, "")
+    .replace(/^(open|launch|start|load|go\s+to|visit|search(\s+google)?(\s+for)?)\s+/i, "")
+    .replace(
+      /\s+(in|on|into)\s+(a\s+|an\s+|two\s+|three\s+|four\s+|five\s+)?(different|separate|new|individual|each)\s+tabs?(\s+in\s+(google\s+)?chrome)?[.!?]*$/i,
+      "",
+    )
+    .replace(/\s+(in|on)\s+(google\s+)?chrome[.!?]*$/i, "")
+    .replace(/[.!?]+$/g, "")
+    .trim();
+
+  // Handle patterns like "chrome and open supabase, firebase"
+  cleaned = cleaned.replace(/\band\s+(open|launch|search(\s+for)?)\s+/gi, ", ");
+
+  const rawParts = cleaned
+    .split(/\s*(?:,|\band\b|&|\+)\s*/i)
+    .map((part) => part.replace(/^(the\s+)?(official\s+)?/i, "").replace(/\s+(website|site|app|docs|documentation)$/i, "").trim())
+    .filter((part) => part.length > 0);
+
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const part of rawParts) {
+    const key = part.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(part);
+    }
+  }
+
+  return {
+    mode: isSearchMode ? "search" : "open",
+    targets: unique,
+  };
+}
+
+function matchDesktopApp(target: string): { appId: AllowlistedDesktopAppId; label: string } | null {
+  for (const entry of DESKTOP_APP_ALIASES) {
+    if (entry.pattern.test(target) && target.replace(entry.pattern, "").trim().length === 0) {
+      return { appId: entry.appId, label: entry.label };
+    }
+  }
+  return null;
+}
+
+function resolveKnownServiceUrl(target: string): string | null {
+  const normalized = target.trim().toLowerCase();
+  if (KNOWN_SERVICE_URLS[normalized]) {
+    return KNOWN_SERVICE_URLS[normalized];
+  }
+  for (const [key, url] of Object.entries(KNOWN_SERVICE_URLS)) {
+    if (normalized === key || normalized.includes(key)) {
+      return url;
+    }
+  }
+  return null;
+}
+
+/**
+ * Deterministic offline LLM provider for testing, mock workflows, and fallback reliability.
  */
 export class MockProvider implements LLMProvider {
   readonly id = "mock" as const;
@@ -68,14 +168,15 @@ export class MockProvider implements LLMProvider {
 
     const request = input.userRequest.trim();
     const lower = request.toLowerCase();
+    const runningApps = new Set((input.runningDesktopApps ?? []).map((a) => a.toLowerCase()));
 
     if (!request || lower === "open something" || lower === "help") {
       return {
-        summary: "Request needs clarification before creating browser actions.",
+        summary: "Request needs clarification before creating actions.",
         actions: [],
         needsClarification: true,
         clarificationQuestion:
-          "Which website would you like me to open, or what should I search Google for?",
+          "Which website or allowlisted app would you like me to open, or what should I search Google for?",
       };
     }
 
@@ -105,60 +206,83 @@ export class MockProvider implements LLMProvider {
       };
     }
 
-    if (lower.startsWith("search ") || lower.includes("search google for")) {
-      const query = request
-        .replace(/^search\s+(google\s+for\s+)?/i, "")
-        .replace(/^google\s+/i, "")
-        .trim();
-      const safeQuery = query || request;
-      return {
-        summary: `Search Google for "${safeQuery}".`,
-        needsClarification: false,
-        actions: [
-          {
-            id: "act-1",
-            tool: "search_web",
-            args: { query: safeQuery },
-            reason: `Search Google for ${safeQuery}`,
-          },
-        ],
-      };
-    }
-
-    const matchedUrls: Array<{ label: string; url: string }> = [];
-    for (const [key, url] of Object.entries(KNOWN_SERVICE_URLS)) {
-      if (lower.includes(key)) {
-        matchedUrls.push({ label: key, url });
-      }
-    }
-
-    const urlMatches = request.match(/https?:\/\/[^\s,]+/gi) ?? [];
-    for (const rawUrl of urlMatches) {
-      matchedUrls.push({ label: rawUrl, url: rawUrl });
-    }
-
-    if (matchedUrls.length > 0) {
-      const limited = matchedUrls.slice(0, 5);
-      return {
-        summary: `Open ${limited.map((item) => item.label).join(", ")} in Chrome.`,
-        needsClarification: false,
-        actions: limited.map((item, idx) => ({
-          id: `act-${idx + 1}`,
-          tool: "open_tab",
-          args: { url: item.url, active: idx === limited.length - 1 },
-          reason: `Open ${item.label} in a new Chrome tab`,
-        })),
-      };
-    }
-
     if (lower.includes("delete") || lower.includes("purchase") || lower.includes("submit form")) {
       return {
-        summary: "Requested operation is outside ORBI V1 capabilities.",
+        summary: "Requested operation is outside ORBI allowlisted capabilities.",
         actions: [],
         needsClarification: true,
         clarificationQuestion:
-          "ORBI V1 only supports opening tabs, searching Google, and closing ORBI-created tabs. Would you like to open the site instead?",
+          "ORBI only supports opening tabs, searching Google, closing ORBI-created tabs, and opening allowlisted desktop apps. Would you like to open a website instead?",
       };
+    }
+
+    const { mode, targets } = extractMultiTargets(request);
+    const hasOpenOrSearchIntent =
+      /^(open|launch|start|load|go\s+to|visit|search)\b/i.test(request) ||
+      targets.length > 1;
+
+    if (hasOpenOrSearchIntent && targets.length > 0) {
+      const actions: Array<Record<string, unknown>> = [];
+      const labels: string[] = [];
+
+      for (const target of targets) {
+        if (actions.length >= MAX_V1_ACTIONS) break;
+
+        const desktopMatch = mode === "open" ? matchDesktopApp(target) : null;
+        if (desktopMatch) {
+          const isVisible = runningApps.has(desktopMatch.appId);
+          labels.push(desktopMatch.label);
+          actions.push({
+            id: `act-${actions.length + 1}`,
+            tool: "open_desktop_app",
+            args: { appId: desktopMatch.appId },
+            reason: isVisible
+              ? `${desktopMatch.label} is open on screen; focus/connect it`
+              : `Launch ${desktopMatch.label} on desktop`,
+          });
+          continue;
+        }
+
+        const directUrl = parseSafeHttpUrl(target);
+        if (directUrl && mode === "open") {
+          labels.push(directUrl.hostname);
+          actions.push({
+            id: `act-${actions.length + 1}`,
+            tool: "open_tab",
+            args: { url: directUrl.href, active: true },
+            reason: `Open ${directUrl.href} in a new Chrome tab`,
+          });
+          continue;
+        }
+
+        const knownUrl = mode === "open" ? resolveKnownServiceUrl(target) : null;
+        if (knownUrl) {
+          labels.push(target);
+          actions.push({
+            id: `act-${actions.length + 1}`,
+            tool: "open_tab",
+            args: { url: knownUrl, active: true },
+            reason: `Open ${target} (${knownUrl}) in a separate Chrome tab`,
+          });
+          continue;
+        }
+
+        labels.push(target);
+        actions.push({
+          id: `act-${actions.length + 1}`,
+          tool: "search_web",
+          args: { query: target },
+          reason: `Search Google for "${target}" in a separate Chrome tab`,
+        });
+      }
+
+      if (actions.length > 0) {
+        return {
+          summary: `Detected ${actions.length} target(s) (${labels.join(", ")}) — executing ${actions.length} separate action(s).`,
+          needsClarification: false,
+          actions,
+        };
+      }
     }
 
     return {

@@ -90,3 +90,28 @@ Durable ledger of substantive instructions, scope decisions, and corrections giv
 - `src/orb/orb-controller.ts`, `src/storage/local-store.ts`, `src/voice/voice-controller.ts`
 - `src-tauri/Cargo.toml`, `src-tauri/src/lib.rs`, `src-tauri/src/credentials.rs`, `src-tauri/src/providers/*`, `src-tauri/src/browser/*`
 - `tests/integration/orchestrator.test.ts`, `tests/unit/providers-and-storage.test.ts`, `tests/unit/security-audit.test.ts`
+
+---
+
+## P-005 — Multi-target tab splitting and safe desktop app scanning/launch (V1.1)
+- **Date:** 2026-12-15
+- **Agent:** Antigravity
+- **Related:** Section 16 (V1.1 Scope Addendum); `open_tab`, `search_web`, `open_desktop_app`
+- **Status:** Completed
+- **Prompt type:** Summarized user instruction + owner clarifications
+
+### Prompt
+> Fix multi-target web commands such as "open supabase, firebase in a different tab." so ORBI counts targets and opens separate tabs/searches instead of searching the entire prompt sentence, and add safe desktop app scanning (visible Windows apps/windows without screenshots or arbitrary input injection) plus allowlisted desktop app launching (`open_desktop_app`), updating MockProvider as well as Gemini/Groq instructions.
+
+### Outcome
+- Updated `AGENTS.md`, `.agents/rules/orbi-security.md`, and `docs/ORBI_PROJECT_SPEC.md` (Section 16) with the approved V1.1 desktop app scan & static allowlist rules.
+- Added `src-tauri/src/desktop/mod.rs` using Win32 `EnumWindows` / `QueryFullProcessImageNameW` to scan visible desktop apps without screenshots and launch/focus strictly allowlisted apps (`chrome`, `vscode`, `notepad`, `calculator`, `terminal`, `explorer`, `edge`).
+- Added `open_desktop_app` to `src/actions/schema.ts`, `BrowserDriver`, `TauriBrowserDriver`, `MockBrowserDriver`, `OrbiOrchestrator`, and Gemini's `responseSchema`.
+- Upgraded `MockProvider` (`extractMultiTargets`, expanded official service URLs including `supabase` and `firebase`, per-target search fallback) and `V1_SYSTEM_INSTRUCTION` so multi-target commands count targets and emit separate actions.
+- Added live Screen Apps scan readout in `index.html` / `src/main.ts` and new unit/integration tests.
+
+### Files / evidence
+- `AGENTS.md`, `.agents/rules/orbi-security.md`, `docs/ORBI_PROJECT_SPEC.md`
+- `src-tauri/Cargo.toml`, `src-tauri/src/desktop/mod.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/providers/mod.rs`, `src-tauri/src/providers/gemini.rs`
+- `index.html`, `src/main.ts`, `src/actions/schema.ts`, `src/actions/driver.ts`, `src/actions/mock-driver.ts`, `src/actions/tauri-driver.ts`, `src/agent/orchestrator.ts`, `src/providers/types.ts`, `src/providers/mock-provider.ts`, `src/providers/tauri-provider.ts`
+- `tests/unit/schema.test.ts`, `tests/integration/orchestrator.test.ts`

@@ -7,9 +7,9 @@ trigger: model_decision
 
 Apply these rules whenever editing `src/`, `src-tauri/`, or `tests/`:
 
-1. **V1 Tool Allowlist Only:** Only `open_tab`, `search_web`, and `close_ORBI_tab` may exist in the action schema and executor (max 5 actions, unique IDs, strict schemas).
-2. **URL Protocol Enforcement:** Validate every URL strictly with `URL` in TypeScript (`src/actions/schema.ts`) and `is_allowed_http_url` in Rust (`src-tauri/src/lib.rs`) to accept only `http:` and `https:`.
-3. **No Code/Shell Execution:** Never introduce `eval`, `new Function`, or arbitrary Rust shell/process execution commands.
+1. **Tool Allowlist Only:** Only `open_tab`, `search_web`, `close_ORBI_tab`, and `open_desktop_app` (restricted to a static `appId` allowlist in Rust) may exist in the action schema and executor (max 5 actions, unique IDs, strict schemas).
+2. **URL Protocol Enforcement:** Validate every URL strictly with `URL` in TypeScript (`src/actions/schema.ts`) and `validate_http_url` in Rust (`src-tauri/src/browser/cdp.rs`) to accept only `http:` and `https:`.
+3. **No Code/Shell/UI Injection:** Never introduce `eval`, `new Function`, screenshots/pixel capture without separate review, arbitrary mouse/keyboard injection, or arbitrary Rust shell/process execution commands.
 4. **Minimal Capabilities:** Do not broaden `src-tauri/capabilities/` beyond explicit, reviewed commands.
 5. **Plan Approval Before Action:** Never execute browser actions before full schema validation and explicit user approval.
 6. **Secrets Hygiene:** Never place API keys, cookies, or auth tokens in source files, logs, or frontend bundles.

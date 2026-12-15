@@ -2,26 +2,30 @@ import type {
   BrowserDriver,
   BrowserDriverStatus,
   CloseTabResult,
+  DesktopLaunchResult,
+  DesktopScanResult,
   OpenTabResult,
   OrbiTabInfo,
 } from "./driver";
-import { parseSafeHttpUrl } from "./schema";
+import { parseSafeHttpUrl, type AllowlistedDesktopAppId } from "./schema";
 
 export interface MockDriverBehavior {
   chromeInstalled?: boolean;
   chromeRunning?: boolean;
   failOnUrls?: string[];
   delayMs?: number;
+  runningDesktopApps?: AllowlistedDesktopAppId[];
 }
 
 /**
- * In-memory Chrome driver mock for Phase 1 testing without launching a browser.
+ * In-memory Chrome & desktop driver mock for offline UI/orchestrator verification and tests.
  */
 export class MockBrowserDriver implements BrowserDriver {
   readonly name = "MockBrowserDriver";
   private behavior: MockDriverBehavior;
   private nextTabId = 101;
   private tabs = new Map<number, OrbiTabInfo>();
+  private runningApps: Set<AllowlistedDesktopAppId>;
 
   constructor(behavior: MockDriverBehavior = {}) {
     this.behavior = {
@@ -29,6 +33,7 @@ export class MockBrowserDriver implements BrowserDriver {
       chromeRunning: false,
       ...behavior,
     };
+    this.runningApps = new Set(behavior.runningDesktopApps ?? []);
   }
 
   setBehavior(next: MockDriverBehavior): void {
@@ -56,6 +61,7 @@ export class MockBrowserDriver implements BrowserDriver {
       throw new Error("Google Chrome installation was not found on this Windows device.");
     }
     this.behavior.chromeRunning = true;
+    this.runningApps.add("chrome");
     return this.getStatus();
   }
 
@@ -107,5 +113,40 @@ export class MockBrowserDriver implements BrowserDriver {
 
   async listOrbiTabs(): Promise<OrbiTabInfo[]> {
     return Array.from(this.tabs.values()).map((tab) => ({ ...tab }));
+  }
+
+  async scanDesktopApps(): Promise<DesktopScanResult> {
+    const running = Array.from(this.runningApps);
+    return {
+      visibleWindows: running.map((appId, idx) => ({
+        pid: 1000 + idx,
+        processName: `${appId}.exe`,
+        title: `${appId} window (Mock)`,
+        appId,
+      })),
+      runningAppIds: running,
+      installedAppIds: ["chrome", "vscode", "notepad", "calculator", "terminal", "explorer", "edge"],
+    };
+  }
+
+  async openDesktopApp(appId: AllowlistedDesktopAppId): Promise<DesktopLaunchResult> {
+    if (appId === "chrome") {
+      await this.ensureChromeReady();
+      return {
+        appId,
+        action: "cdp_ready",
+        detail: "Google Chrome is open and connected for ORBI tab actions.",
+      };
+    }
+
+    const alreadyOpen = this.runningApps.has(appId);
+    this.runningApps.add(appId);
+    return {
+      appId,
+      action: alreadyOpen ? "focused" : "launched",
+      detail: alreadyOpen
+        ? `Focused running ${appId} window.`
+        : `Launched ${appId} desktop app (Mock).`,
+    };
   }
 }

@@ -112,6 +112,7 @@
           <div class="active-context-bar">
             <span id="active-provider-pill" class="context-pill">Provider: Mock</span>
             <span id="chrome-pill" class="context-pill">Chrome: Checking...</span>
+            <span id="desktop-scan-pill" class="context-pill">Screen Apps: Scanning...</span>
           </div>
 
           <form id="task-form" class="task-form">
@@ -176,9 +177,10 @@
 
           <section id="session-tabs-card" class="card" aria-label="ORBI-tracked Chrome tabs">
             <div class="card-header-row">
-              <h2 class="section-heading">ORBI Session Tabs</h2>
-              <button id="refresh-tabs-btn" type="button" class="icon-button">Refresh</button>
+              <h2 class="section-heading">ORBI Session Tabs &amp; Desktop Scan</h2>
+              <button id="refresh-tabs-btn" type="button" class="icon-button">Scan &amp; Refresh</button>
             </div>
+            <p id="desktop-windows-summary" class="muted-text"></p>
             <p id="no-tabs-note" class="muted-text">No ORBI-created Chrome tabs active in this session.</p>
             <ul id="session-tabs-list" class="session-tabs-list"></ul>
           </section>
@@ -297,7 +299,7 @@
         </section>
 
         <footer class="panel-footer">
-          <span class="footer-note">V1 Allowlist: open_tab · search_web · close_ORBI_tab (max 5 actions)</span>
+          <span class="footer-note">Allowlist: open_tab · search_web · close_ORBI_tab · open_desktop_app (max 5)</span>
         </footer>
       </main>
 

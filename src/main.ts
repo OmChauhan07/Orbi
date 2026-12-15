@@ -86,6 +86,8 @@ function describeActionTarget(action: BrowserAction): string {
       return `${action.args.query} -> ${buildGoogleSearchUrl(action.args.query)}`;
     case "close_ORBI_tab":
       return `ORBI session tab #${action.args.tabId}`;
+    case "open_desktop_app":
+      return `Desktop app: ${action.args.appId}`;
   }
 }
 
@@ -136,6 +138,8 @@ async function bootstrap(): Promise<void> {
     tabPanels: Array.from(document.querySelectorAll<HTMLElement>('[role="tabpanel"]')),
     activeProviderPill: document.getElementById("active-provider-pill"),
     chromePill: document.getElementById("chrome-pill"),
+    desktopScanPill: document.getElementById("desktop-scan-pill"),
+    desktopWindowsSummary: document.getElementById("desktop-windows-summary"),
     taskForm: document.getElementById("task-form") as HTMLFormElement | null,
     taskInput: document.getElementById("task-input") as HTMLTextAreaElement | null,
     planBtn: document.getElementById("plan-btn") as HTMLButtonElement | null,
@@ -275,6 +279,29 @@ async function bootstrap(): Promise<void> {
       el.chromePill.textContent = status.installed
         ? `Chrome: ${status.running ? "Connected" : "Ready"}`
         : "Chrome: Missing";
+    }
+  };
+
+  const refreshDesktopScan = async () => {
+    try {
+      const scan = await driver.scanDesktopApps();
+      if (el.desktopScanPill) {
+        el.desktopScanPill.textContent =
+          scan.runningAppIds.length > 0
+            ? `Screen Apps: ${scan.runningAppIds.join(", ")}`
+            : "Screen Apps: None detected";
+      }
+      if (el.desktopWindowsSummary) {
+        const preview = scan.visibleWindows
+          .slice(0, 4)
+          .map((w) => `${w.processName}: ${w.title}`)
+          .join(" · ");
+        el.desktopWindowsSummary.textContent = preview
+          ? `Visible on screen (${scan.visibleWindows.length}): ${preview}`
+          : "Visible on screen: no external windows detected.";
+      }
+    } catch {
+      if (el.desktopScanPill) el.desktopScanPill.textContent = "Screen Apps: Unavailable";
     }
   };
 
@@ -452,7 +479,13 @@ async function bootstrap(): Promise<void> {
     console.warn("Failed to restore orb position:", err);
   }
 
-  await Promise.all([updateCoordsReadout(), refreshChromeStatus(), renderSessionTabs(), refreshCredentialStatus()]);
+  await Promise.all([
+    updateCoordsReadout(),
+    refreshChromeStatus(),
+    refreshDesktopScan(),
+    renderSessionTabs(),
+    refreshCredentialStatus(),
+  ]);
 
   if (desktop) {
     await listen("orbi:expand-panel", async () => {
@@ -541,7 +574,9 @@ async function bootstrap(): Promise<void> {
   el.collapseBtn?.addEventListener("click", () => void setExpanded(false));
   el.hideTrayBtn?.addEventListener("click", () => void bridge.hideToTray());
   el.quitBtn?.addEventListener("click", () => void bridge.quitApp());
-  el.refreshTabsBtn?.addEventListener("click", () => void renderSessionTabs());
+  el.refreshTabsBtn?.addEventListener("click", () => {
+    void Promise.all([renderSessionTabs(), refreshDesktopScan()]);
+  });
 
   document.addEventListener("keydown", async (event) => {
     if (event.key === "Escape" && expanded && !el.voiceConsentDialog?.open) {
@@ -642,7 +677,7 @@ async function bootstrap(): Promise<void> {
       renderPlanSteps(report.steps, true);
       store.appendHistory(report);
       renderHistory();
-      await Promise.all([renderSessionTabs(), refreshChromeStatus()]);
+      await Promise.all([renderSessionTabs(), refreshChromeStatus(), refreshDesktopScan()]);
 
       if (report.outcome === "completed") {
         setOrbState("idle");

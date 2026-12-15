@@ -1,3 +1,5 @@
+import type { AllowlistedDesktopAppId } from "./schema";
+
 export interface BrowserDriverStatus {
   installed: boolean;
   running: boolean;
@@ -22,6 +24,25 @@ export interface CloseTabResult {
   alreadyClosed?: boolean;
 }
 
+export interface VisibleWindowInfo {
+  pid: number;
+  processName: string;
+  title: string;
+  appId: string | null;
+}
+
+export interface DesktopScanResult {
+  visibleWindows: VisibleWindowInfo[];
+  runningAppIds: string[];
+  installedAppIds: string[];
+}
+
+export interface DesktopLaunchResult {
+  appId: AllowlistedDesktopAppId;
+  action: string;
+  detail: string;
+}
+
 export interface BrowserDriver {
   readonly name: string;
   getStatus(): Promise<BrowserDriverStatus>;
@@ -29,4 +50,6 @@ export interface BrowserDriver {
   openTab(url: string, active?: boolean): Promise<OpenTabResult>;
   closeOrbiTab(tabId: number): Promise<CloseTabResult>;
   listOrbiTabs(): Promise<OrbiTabInfo[]>;
+  scanDesktopApps(): Promise<DesktopScanResult>;
+  openDesktopApp(appId: AllowlistedDesktopAppId): Promise<DesktopLaunchResult>;
 }

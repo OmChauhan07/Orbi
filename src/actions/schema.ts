@@ -4,6 +4,18 @@ export const MAX_V1_ACTIONS = 5;
 export const MAX_SEARCH_QUERY_LENGTH = 300;
 export const MAX_URL_LENGTH = 2048;
 
+export const ALLOWLISTED_DESKTOP_APPS = [
+  "chrome",
+  "vscode",
+  "notepad",
+  "calculator",
+  "terminal",
+  "explorer",
+  "edge",
+] as const;
+
+export type AllowlistedDesktopAppId = (typeof ALLOWLISTED_DESKTOP_APPS)[number];
+
 /**
  * Parses a URL string strictly and allows only `http:` and `https:` protocols.
  */
@@ -64,10 +76,20 @@ export const closeOrbiTabActionSchema = z.strictObject({
   reason: z.string().trim().min(1).max(240),
 });
 
+export const openDesktopAppActionSchema = z.strictObject({
+  id: z.string().trim().min(1).max(64),
+  tool: z.literal("open_desktop_app"),
+  args: z.strictObject({
+    appId: z.enum(ALLOWLISTED_DESKTOP_APPS),
+  }),
+  reason: z.string().trim().min(1).max(240),
+});
+
 export const browserActionSchema = z.discriminatedUnion("tool", [
   openTabActionSchema,
   searchWebActionSchema,
   closeOrbiTabActionSchema,
+  openDesktopAppActionSchema,
 ]);
 
 export const actionPlanEnvelopeSchema = z
@@ -103,7 +125,7 @@ export type BrowserAction = z.infer<typeof browserActionSchema>;
 export type ActionPlanEnvelope = z.infer<typeof actionPlanEnvelopeSchema>;
 
 /**
- * Validates raw untrusted model output against the V1 ORBI action plan contract.
+ * Validates raw untrusted model output against the ORBI action plan contract.
  */
 export function validateActionPlan(
   rawPlan: unknown,
