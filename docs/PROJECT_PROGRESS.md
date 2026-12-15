@@ -50,6 +50,7 @@
 - **Installer bundling note:** `tauri build` compiled `src-tauri/target/release/orbi.exe`, while WiX `.msi` download failed inside the sandboxed TLS proxy (`UnknownIssuer`). Run `npm run tauri build` directly on a standard network or install WiX/NSIS locally if an `.msi` installer is needed.
 
 ## Recent changes
+- 2026-12-15: Added dynamic website resolution (`resolver.rs`), V2 controlled ORBI-tab page actions (`inspect_page`, `click_element`, `type_text`, `scroll_page` via Rust WebSocket CDP), strict Tauri `MediaRecorder` Voice Mode bypass, and executed the Skydive multi-agent QA swarm (`docs/SKYDIVE_TEST_REPORT.md`, 33 Vitest + 18 Rust tests passing).
 - 2026-12-15: Fixed Voice Mode WebView2 `network` error (MediaRecorder + WAV + Windows offline `System.Speech` fallback), multi-target typo stripping (`"in diffrent tabs"`), and second-prompt stuck `"Planning"` state.
 - 2026-12-15: Added full interactive Voice Mode (`Voice Mode: On/Off`, Web Speech + `MediaRecorder` -> Groq/Gemini Rust transcription fallback, `VoiceSpeaker` TTS responses, and `"Approve"`/`"Cancel"` voice confirmation).
 - 2026-12-15: Added V1.1 multi-target tab splitting (`"open supabase, firebase in a different tab."`), Win32 visible desktop app scanning (`scan_desktop_apps`), and allowlisted `open_desktop_app` launcher.

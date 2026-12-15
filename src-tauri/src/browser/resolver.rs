@@ -246,5 +246,7 @@ mod tests {
     fn rejects_unsafe_domain_schemes() {
         assert_eq!(parse_domain_like("javascript:alert(1)"), None);
         assert_eq!(parse_domain_like("file:///C:/Windows"), None);
+        assert_eq!(parse_domain_like("chrome://settings"), None);
+        assert_eq!(parse_domain_like("data:text/html,<script>alert(1)</script>"), None);
     }
 }

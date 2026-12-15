@@ -179,3 +179,36 @@ Durable ledger of substantive instructions, scope decisions, and corrections giv
 - `src-tauri/src/voice_offline.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/browser/cdp.rs`
 - `src/voice/voice-controller.ts`, `src/providers/mock-provider.ts`, `src/agent/orchestrator.ts`, `src/main.ts`
 - `tests/unit/providers-and-storage.test.ts`, `tests/integration/orchestrator.test.ts`
+
+---
+
+## P-009 — Arbitrary website resolution, ORBI-tab DOM interactions, Voice Mode desktop fix validation, and Skydive multi-agent QA swarm
+- **Date:** 2026-12-15
+- **Agent:** Antigravity (+ 3 parallel Skydive QA workflow agents + live UI browser subagent)
+- **Related:** Section 16 (V2 Scope Addendum), Phase 3, Phase 5; FR-008, FR-012–FR-018, FR-022, FR-023
+- **Status:** Completed
+- **Prompt type:** Verbatim user instruction
+
+### Prompt
+> new errors found:
+> - apart from few specific website like chatgpt, gemini, etc if i provide it with diffrent website names it just searches those on the chrome and stops, instead it should open that website and should be able to make changes according to the voice commands.
+> - also the voice mode still doesn't work it still provides me with the error that it is unable to use due to network error.
+> use swarm of agains and diffrent scenario of test to test it, you can search web for finding how the skydive tutorials to find test cases and test those on our applications.
+> after each change push the changes to the git.
+
+### Outcome
+- **Change 1 — Direct Website Resolver + Strict Tauri Voice Bypass (pushed as `ec533a3`):**
+  - Added `src-tauri/src/browser/resolver.rs` (`resolve_website_url`: curated domains, DuckDuckGo Instant Answer lookup, concurrent `.com/.ai/.io/.dev/.org` probe, `google.com/search` fallback, all URL-checked via `validate_http_url`) and wired it through `BrowserDriver` / `MockProvider` / `OrbiOrchestrator`.
+  - Updated `src/voice/voice-controller.ts` so `getBackend()` never initializes WebView2 `SpeechRecognition` inside Tauri (`isTauriRuntime()`), preventing Chromium `"network"` errors in desktop builds, and identified two stale running `orbi.exe` release processes locking `src-tauri/target/release/orbi.exe`.
+- **Change 2 — Controlled ORBI-Tab DOM Interactions (pushed as `946cd7b`):**
+  - Updated `AGENTS.md`, `.agents/rules/orbi-security.md`, and `docs/ORBI_PROJECT_SPEC.md` (Section 16 V2 addendum) for `inspect_page`, `click_element`, `type_text`, and `scroll_page` restricted exclusively to ORBI-created Chrome tabs via fixed parameterized Rust WebSocket CDP helpers (`tokio-tungstenite`).
+  - Wired Tauri commands in `src-tauri/src/lib.rs`, Gemini `responseSchema` in `src-tauri/src/providers/gemini.rs`, `activePageContext` in `src-tauri/src/providers/mod.rs`, `src/actions/schema.ts`, `driver.ts`, `mock-driver.ts`, `tauri-driver.ts`, `orchestrator.ts`, `mock-provider.ts`, `main.ts`, and unit/integration tests.
+- **Change 3 — Skydive Multi-Agent QA Swarm & Final Hardening:**
+  - Ran a 3-worker `run_workflow` QA swarm (`skydive-nav-qa`, `skydive-dom-qa`, `skydive-voice-safety-qa`) plus the live UI `browser` subagent on `http://127.0.0.1:1420`.
+  - Updated footer allowlist text in `index.html`, added explicit `chrome://` and `data:` scheme test assertions in `src-tauri/src/browser/resolver.rs`, documented all findings in `docs/SKYDIVE_TEST_REPORT.md`, re-verified `npm run check` (33/33 Vitest), `cargo test` (18/18 Rust), and `npm run tauri -- build --debug --no-bundle`.
+
+### Files / evidence
+- `docs/SKYDIVE_TEST_REPORT.md`, `docs/ORBI_PROJECT_SPEC.md`, `docs/PROJECT_PROGRESS.md`, `AGENTS.md`, `.agents/rules/orbi-security.md`
+- `index.html`, `src-tauri/Cargo.toml`, `src-tauri/src/lib.rs`, `src-tauri/src/browser/*`, `src-tauri/src/providers/*`
+- `src/actions/*`, `src/agent/orchestrator.ts`, `src/providers/*`, `src/voice/voice-controller.ts`, `src/main.ts`
+- `tests/unit/schema.test.ts`, `tests/integration/orchestrator.test.ts`
