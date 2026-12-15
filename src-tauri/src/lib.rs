@@ -5,7 +5,8 @@ pub mod providers;
 pub mod voice_offline;
 
 use crate::browser::{
-    BrowserDriverStatus, CdpManager, CloseTabResult, OpenTabResult, OrbiTabInfo, ResolvedWebsite,
+    BrowserDriverStatus, CdpManager, CloseTabResult, OpenTabResult, OrbiTabInfo,
+    PageActionResult, PageInspection, ResolvedWebsite,
     detect_chrome_installation as probe_chrome, resolve_website_url as resolve_site_url,
 };
 use crate::credentials::{
@@ -243,6 +244,43 @@ async fn resolve_website_url(query: String) -> ResolvedWebsite {
 }
 
 #[tauri::command]
+async fn browser_inspect_page(
+    tab_id: u64,
+    cdp: tauri::State<'_, CdpManager>,
+) -> Result<PageInspection, String> {
+    cdp.inspect_page(tab_id).await
+}
+
+#[tauri::command]
+async fn browser_click_element(
+    tab_id: u64,
+    target_text: String,
+    cdp: tauri::State<'_, CdpManager>,
+) -> Result<PageActionResult, String> {
+    cdp.click_element(tab_id, &target_text).await
+}
+
+#[tauri::command]
+async fn browser_type_text(
+    tab_id: u64,
+    target_field: String,
+    text: String,
+    submit: Option<bool>,
+    cdp: tauri::State<'_, CdpManager>,
+) -> Result<PageActionResult, String> {
+    cdp.type_text(tab_id, &target_field, &text, submit.unwrap_or(false)).await
+}
+
+#[tauri::command]
+async fn browser_scroll_page(
+    tab_id: u64,
+    direction: String,
+    cdp: tauri::State<'_, CdpManager>,
+) -> Result<PageActionResult, String> {
+    cdp.scroll_page(tab_id, &direction).await
+}
+
+#[tauri::command]
 async fn scan_desktop_apps() -> DesktopScanResult {
     tauri::async_runtime::spawn_blocking(scan_visible_desktop)
         .await
@@ -397,6 +435,10 @@ pub fn run() {
             browser_close_orbi_tab,
             browser_list_orbi_tabs,
             resolve_website_url,
+            browser_inspect_page,
+            browser_click_element,
+            browser_type_text,
+            browser_scroll_page,
             scan_desktop_apps,
             open_desktop_app,
             transcribe_voice_audio

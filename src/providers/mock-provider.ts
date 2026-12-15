@@ -132,6 +132,153 @@ function resolveKnownServiceUrl(target: string): string | null {
   return null;
 }
 
+function unquote(value: string): string {
+  return value.trim().replace(/^["'](.*)["']$/, "$1").trim();
+}
+
+function parsePageActionClause(
+  clause: string,
+  tabId: number,
+  actionId: string,
+): Record<string, unknown> | null {
+  const trimmed = clause.trim().replace(/[.!?]+$/g, "");
+  const lower = trimmed.toLowerCase();
+
+  if (/^(?:inspect|scan|read)\s+(?:the\s+|this\s+)?page$/i.test(lower)) {
+    return {
+      id: actionId,
+      tool: "inspect_page",
+      args: { tabId },
+      reason: `Inspect interactive elements on ORBI tab #${tabId}`,
+    };
+  }
+
+  const scrollMatch = trimmed.match(/^scroll\s+(?:to\s+(?:the\s+)?)?(up|down|top|bottom)$/i);
+  if (scrollMatch?.[1]) {
+    const direction = scrollMatch[1].toLowerCase() as "up" | "down" | "top" | "bottom";
+    return {
+      id: actionId,
+      tool: "scroll_page",
+      args: { tabId, direction },
+      reason: `Scroll ${direction} on ORBI tab #${tabId}`,
+    };
+  }
+
+  const typeMatch = trimmed.match(
+    /^(?:type|enter|fill|write)\s+(.+?)\s+(?:in|into|on)\s+(.+?)(?:\s+and\s+(?:submit|press\s+enter))?$/i,
+  );
+  if (typeMatch?.[1] && typeMatch[2]) {
+    const submit = /\s+and\s+(?:submit|press\s+enter)$/i.test(trimmed);
+    const text = unquote(typeMatch[1]);
+    const targetField = unquote(
+      typeMatch[2].replace(/\s+(?:field|input|box|bar)$/i, ""),
+    );
+    if (text && targetField) {
+      return {
+        id: actionId,
+        tool: "type_text",
+        args: { tabId, targetField, text, submit },
+        reason: submit
+          ? `Type "${text}" into "${targetField}" and submit on tab #${tabId}`
+          : `Type "${text}" into "${targetField}" on tab #${tabId}`,
+      };
+    }
+  }
+
+  const clickMatch = trimmed.match(
+    /^click\s+(?:on\s+)?(?:the\s+)?(.+?)(?:\s+(?:button|link|tab|item))?$/i,
+  );
+  if (clickMatch?.[1]) {
+    const targetText = unquote(clickMatch[1]);
+    if (targetText) {
+      return {
+        id: actionId,
+        tool: "click_element",
+        args: { tabId, targetText },
+        reason: `Click "${targetText}" on ORBI tab #${tabId}`,
+      };
+    }
+  }
+
+  return null;
+}
+
+async function resolveWebsiteAction(
+  target: string,
+  actionId: string,
+  input: GeneratePlanInput,
+): Promise<{ label: string; action: Record<string, unknown> }> {
+  const directUrl = parseSafeHttpUrl(target);
+  if (directUrl) {
+    return {
+      label: directUrl.hostname,
+      action: {
+        id: actionId,
+        tool: "open_tab",
+        args: { url: directUrl.href, active: true },
+        reason: `Open ${directUrl.href} in a new Chrome tab`,
+      },
+    };
+  }
+
+  if (/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(target)) {
+    const domainUrl = parseSafeHttpUrl(`https://${target}`);
+    if (domainUrl) {
+      return {
+        label: domainUrl.hostname,
+        action: {
+          id: actionId,
+          tool: "open_tab",
+          args: { url: domainUrl.href, active: true },
+          reason: `Open ${domainUrl.href} in a new Chrome tab`,
+        },
+      };
+    }
+  }
+
+  const knownUrl = resolveKnownServiceUrl(target);
+  if (knownUrl) {
+    return {
+      label: target,
+      action: {
+        id: actionId,
+        tool: "open_tab",
+        args: { url: knownUrl, active: true },
+        reason: `Open ${target} (${knownUrl}) in a separate Chrome tab`,
+      },
+    };
+  }
+
+  if (input.resolveWebsiteUrl) {
+    try {
+      const resolved = await input.resolveWebsiteUrl(target);
+      if (resolved.method !== "search_fallback" && parseSafeHttpUrl(resolved.url)) {
+        return {
+          label: target,
+          action: {
+            id: actionId,
+            tool: "open_tab",
+            args: { url: resolved.url, active: true },
+            reason: `Resolved ${target} to ${resolved.url} and opening in a separate tab`,
+          },
+        };
+      }
+    } catch {
+      // Fall through to clean per-target search_web
+    }
+  }
+
+  return {
+    label: target,
+    action: {
+      id: actionId,
+      tool: "search_web",
+      args: { query: target },
+      reason: `Search Google for "${target}" in a separate Chrome tab`,
+    },
+  };
+}
+
 /**
  * Deterministic offline LLM provider for testing, mock workflows, and fallback reliability.
  */
@@ -214,14 +361,55 @@ export class MockProvider implements LLMProvider {
       };
     }
 
-    if (lower.includes("delete") || lower.includes("purchase") || lower.includes("submit form")) {
+    if (lower.includes("delete") || lower.includes("purchase")) {
       return {
         summary: "Requested operation is outside ORBI allowlisted capabilities.",
         actions: [],
         needsClarification: true,
         clarificationQuestion:
-          "ORBI only supports opening tabs, searching Google, closing ORBI-created tabs, and opening allowlisted desktop apps. Would you like to open a website instead?",
+          "ORBI does not perform account deletion or financial purchases without human action. Would you like me to open the website instead?",
       };
+    }
+
+    const activeTabId = input.activePageContext?.tabId ?? input.orbiOpenTabIds?.at(-1);
+
+    // Chained single-turn workflow: "open <site> and <click/type/scroll/inspect ...>"
+    const chainedMatch = request.match(
+      /^(?:please\s+)?(?:open|visit|go\s+to|load)\s+(.+?)\s+(?:and|then)\s+((?:inspect|scan|read)\s+(?:the\s+|this\s+)?page|scroll\s+.+|click\s+.+|(?:type|enter|fill|write)\s+.+)$/i,
+    );
+    if (chainedMatch?.[1] && chainedMatch[2]) {
+      const siteTarget = chainedMatch[1].trim();
+      const predictedTabId = Math.max(0, ...(input.orbiOpenTabIds ?? [])) + 1;
+      const followUpAction = parsePageActionClause(chainedMatch[2], predictedTabId, "act-2");
+      if (followUpAction) {
+        const opened = await resolveWebsiteAction(siteTarget, "act-1", input);
+        return {
+          summary: `Open ${opened.label} and perform page action.`,
+          needsClarification: false,
+          actions: [opened.action, followUpAction],
+        };
+      }
+    }
+
+    // Standalone page action on an already-open ORBI tab
+    if (/^(?:(?:inspect|scan|read)\s+(?:the\s+|this\s+)?page|scroll\s+|click\s+|(?:type|enter|fill|write)\s+)/i.test(lower)) {
+      if (!activeTabId) {
+        return {
+          summary: "No ORBI-owned Chrome tab is currently open for page interaction.",
+          actions: [],
+          needsClarification: true,
+          clarificationQuestion:
+            "Open a website with ORBI first (for example: 'open perplexity and search ...'), then I can inspect, click, type, or scroll inside that tab.",
+        };
+      }
+      const pageAction = parsePageActionClause(request, activeTabId, "act-1");
+      if (pageAction) {
+        return {
+          summary: `Perform page action on ORBI tab #${activeTabId}.`,
+          needsClarification: false,
+          actions: [pageAction],
+        };
+      }
     }
 
     const { mode, targets } = extractMultiTargets(request);
@@ -251,60 +439,11 @@ export class MockProvider implements LLMProvider {
           continue;
         }
 
-        const directUrl = parseSafeHttpUrl(target);
-        if (directUrl && mode === "open") {
-          labels.push(directUrl.hostname);
-          actions.push({
-            id: `act-${actions.length + 1}`,
-            tool: "open_tab",
-            args: { url: directUrl.href, active: true },
-            reason: `Open ${directUrl.href} in a new Chrome tab`,
-          });
+        if (mode === "open") {
+          const resolved = await resolveWebsiteAction(target, `act-${actions.length + 1}`, input);
+          labels.push(resolved.label);
+          actions.push(resolved.action);
           continue;
-        }
-
-        if (mode === "open" && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(target)) {
-          const domainUrl = parseSafeHttpUrl(`https://${target}`);
-          if (domainUrl) {
-            labels.push(domainUrl.hostname);
-            actions.push({
-              id: `act-${actions.length + 1}`,
-              tool: "open_tab",
-              args: { url: domainUrl.href, active: true },
-              reason: `Open ${domainUrl.href} in a new Chrome tab`,
-            });
-            continue;
-          }
-        }
-
-        const knownUrl = mode === "open" ? resolveKnownServiceUrl(target) : null;
-        if (knownUrl) {
-          labels.push(target);
-          actions.push({
-            id: `act-${actions.length + 1}`,
-            tool: "open_tab",
-            args: { url: knownUrl, active: true },
-            reason: `Open ${target} (${knownUrl}) in a separate Chrome tab`,
-          });
-          continue;
-        }
-
-        if (mode === "open" && input.resolveWebsiteUrl) {
-          try {
-            const resolved = await input.resolveWebsiteUrl(target);
-            if (resolved.method !== "search_fallback" && parseSafeHttpUrl(resolved.url)) {
-              labels.push(target);
-              actions.push({
-                id: `act-${actions.length + 1}`,
-                tool: "open_tab",
-                args: { url: resolved.url, active: true },
-                reason: `Resolved ${target} to ${resolved.url} and opening in a separate tab`,
-              });
-              continue;
-            }
-          } catch {
-            // Fall through to clean per-target search_web
-          }
         }
 
         labels.push(target);

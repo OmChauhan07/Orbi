@@ -94,6 +94,14 @@ function describeActionTarget(action: BrowserAction): string {
       return `ORBI session tab #${action.args.tabId}`;
     case "open_desktop_app":
       return `Desktop app: ${action.args.appId}`;
+    case "inspect_page":
+      return `Inspect ORBI tab #${action.args.tabId}`;
+    case "click_element":
+      return `Tab #${action.args.tabId}: click "${action.args.targetText}"`;
+    case "type_text":
+      return `Tab #${action.args.tabId}: type into "${action.args.targetField}"${action.args.submit ? " + Enter" : ""}`;
+    case "scroll_page":
+      return `Tab #${action.args.tabId}: scroll ${action.args.direction}`;
   }
 }
 

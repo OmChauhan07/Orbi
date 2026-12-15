@@ -378,4 +378,83 @@ describe("OrbiOrchestrator integration (Stories A, C, D, E, F & safety)", () => 
       args: { url: "https://render.com" },
     });
   });
+
+  it("executes chained open + DOM interaction workflows on ORBI-owned tabs", async () => {
+    const driver = new MockBrowserDriver();
+    const provider = new MockProvider();
+    const orchestrator = new OrbiOrchestrator(driver);
+
+    // 1. Chained single prompt: open arbitrary site + type_text + submit
+    const chained = await orchestrator.createPlan(
+      provider,
+      'open perplexity and type "orbi test" into search and press enter',
+    );
+    expect(chained.kind).toBe("plan");
+    if (chained.kind !== "plan") return;
+
+    expect(chained.plan.actions).toHaveLength(2);
+    expect(chained.plan.actions[0]).toMatchObject({
+      tool: "open_tab",
+      args: { url: "https://www.perplexity.ai" },
+    });
+    expect(chained.plan.actions[1]).toMatchObject({
+      tool: "type_text",
+      args: { targetField: "search", text: "orbi test", submit: true },
+    });
+
+    const run1 = await orchestrator.executeApprovedPlan(chained.plan, {
+      userRequest: "open perplexity and type orbi test into search and press enter",
+      providerId: provider.id,
+      model: provider.model,
+    });
+    expect(run1.outcome).toBe("completed");
+    expect(run1.steps[1]?.detail).toContain("submitted");
+
+    // 2. Follow-up voice/text commands on the open ORBI tab: click + scroll
+    const clickPlan = await orchestrator.createPlan(provider, "click Pricing");
+    expect(clickPlan.kind).toBe("plan");
+    if (clickPlan.kind !== "plan") return;
+    const run2 = await orchestrator.executeApprovedPlan(clickPlan.plan, {
+      userRequest: "click Pricing",
+      providerId: provider.id,
+      model: provider.model,
+    });
+    expect(run2.outcome).toBe("completed");
+    expect(run2.steps[0]?.detail).toContain('Clicked <a> "Pricing"');
+
+    const scrollPlan = await orchestrator.createPlan(provider, "scroll down");
+    expect(scrollPlan.kind).toBe("plan");
+    if (scrollPlan.kind !== "plan") return;
+    const run3 = await orchestrator.executeApprovedPlan(scrollPlan.plan, {
+      userRequest: "scroll down",
+      providerId: provider.id,
+      model: provider.model,
+    });
+    expect(run3.outcome).toBe("completed");
+    expect(run3.steps[0]?.detail).toContain("Scrolled down");
+  });
+
+  it("rejects page interactions targeting non-ORBI or invalid tab IDs", async () => {
+    const driver = new MockBrowserDriver();
+    const orchestrator = new OrbiOrchestrator(driver);
+
+    const run = await orchestrator.executeApprovedPlan(
+      {
+        summary: "Try clicking on an unowned tab",
+        needsClarification: false,
+        actions: [
+          {
+            id: "act-1",
+            tool: "click_element",
+            args: { tabId: 999, targetText: "Pricing" },
+            reason: "Must fail ownership check",
+          },
+        ],
+      },
+      { userRequest: "click Pricing", providerId: "mock", model: "mock" },
+    );
+
+    expect(run.outcome).toBe("failed");
+    expect(run.steps[0]?.detail).toContain("not an active ORBI-owned session tab");
+  });
 });

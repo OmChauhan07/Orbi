@@ -1,3 +1,4 @@
+use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::TcpListener;
@@ -6,6 +7,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
+use tokio_tungstenite::tungstenite::Message;
 use url::Url;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +40,35 @@ pub struct CloseTabResult {
     pub tab_id: u64,
     pub closed: bool,
     pub already_closed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InteractiveElementInfo {
+    pub index: usize,
+    pub tag: String,
+    pub role: String,
+    pub label: String,
+    pub input_type: Option<String>,
+    pub placeholder: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageInspection {
+    pub tab_id: u64,
+    pub url: String,
+    pub title: String,
+    pub interactive_elements: Vec<InteractiveElementInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageActionResult {
+    pub tab_id: u64,
+    pub url: String,
+    pub title: String,
+    pub detail: String,
 }
 
 #[derive(Debug, Clone)]
@@ -143,6 +174,8 @@ pub struct CdpTarget {
     pub url: String,
     #[serde(rename = "type", default)]
     pub target_type: String,
+    #[serde(rename = "webSocketDebuggerUrl", default)]
+    pub web_socket_debugger_url: String,
 }
 
 pub fn validate_http_url(raw: &str) -> Result<Url, String> {
@@ -453,6 +486,352 @@ impl CdpManager {
         })
     }
 
+    pub async fn inspect_page(&self, tab_id: u64) -> Result<PageInspection, String> {
+        let ws_url = self.resolve_owned_tab_ws_url(tab_id).await?;
+        let expr = r#"(() => {
+            const items = [];
+            const seen = new Set();
+            const candidates = document.querySelectorAll('a, button, input, textarea, select, [role="button"], [role="link"], [contenteditable="true"]');
+            for (const el of candidates) {
+                if (items.length >= 25) break;
+                const rect = el.getBoundingClientRect();
+                if (rect.width <= 0 || rect.height <= 0) continue;
+                const tag = el.tagName.toLowerCase();
+                const role = el.getAttribute('role') || (tag === 'a' ? 'link' : tag === 'button' ? 'button' : 'control');
+                const inputType = tag === 'input' ? (el.getAttribute('type') || 'text') : null;
+                const placeholder = el.getAttribute('placeholder') || null;
+                const rawLabel = el.getAttribute('aria-label') || el.innerText || el.getAttribute('value') || el.getAttribute('title') || el.getAttribute('name') || placeholder || '';
+                const label = rawLabel.replace(/\s+/g, ' ').trim().slice(0, 80);
+                if (!label && tag !== 'input' && tag !== 'textarea') continue;
+                const key = `${tag}:${role}:${label}:${placeholder || ''}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                items.push({ index: items.length, tag, role, label, inputType, placeholder });
+            }
+            return {
+                url: location.href,
+                title: document.title || '',
+                interactiveElements: items
+            };
+        })()"#;
+
+        let val = Self::cdp_eval_value(&ws_url, expr).await?;
+        let url = val.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let title = val.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let elements_val = val.get("interactiveElements").cloned().unwrap_or_else(|| serde_json::json!([]));
+        let interactive_elements: Vec<InteractiveElementInfo> =
+            serde_json::from_value(elements_val).unwrap_or_default();
+
+        Ok(PageInspection {
+            tab_id,
+            url,
+            title,
+            interactive_elements,
+        })
+    }
+
+    pub async fn click_element(
+        &self,
+        tab_id: u64,
+        target_text: &str,
+    ) -> Result<PageActionResult, String> {
+        let needle = target_text.trim();
+        if needle.is_empty() || needle.len() > 200 {
+            return Err("targetText must be between 1 and 200 characters.".to_string());
+        }
+        let ws_url = self.resolve_owned_tab_ws_url(tab_id).await?;
+        let needle_json = serde_json::to_string(needle).map_err(|e| e.to_string())?;
+        let expr = format!(
+            r#"(() => {{
+                const needle = ({needle_json}).toLowerCase();
+                const els = Array.from(document.querySelectorAll('button, a, [role="button"], [role="link"], input[type="submit"], input[type="button"], summary'));
+                let best = null;
+                let bestScore = -1;
+                for (const el of els) {{
+                    const r = el.getBoundingClientRect();
+                    if (r.width <= 0 || r.height <= 0) continue;
+                    const txt = (el.getAttribute('aria-label') || el.innerText || el.getAttribute('value') || el.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
+                    const low = txt.toLowerCase();
+                    if (!low) continue;
+                    let score = -1;
+                    if (low === needle) score = 3;
+                    else if (low.startsWith(needle)) score = 2;
+                    else if (low.includes(needle)) score = 1;
+                    if (score > bestScore) {{
+                        bestScore = score;
+                        best = {{ el, label: txt.slice(0, 80) }};
+                    }}
+                }}
+                if (!best) return {{ found: false }};
+                best.el.scrollIntoView({{ block: 'center', inline: 'center' }});
+                const rect = best.el.getBoundingClientRect();
+                return {{
+                    found: true,
+                    label: best.label,
+                    x: rect.left + rect.width / 2,
+                    y: rect.top + rect.height / 2,
+                    url: location.href,
+                    title: document.title || ''
+                }};
+            }})()"#
+        );
+
+        let info = Self::cdp_eval_value(&ws_url, &expr).await?;
+        if !info.get("found").and_then(|v| v.as_bool()).unwrap_or(false) {
+            return Err(format!("Could not find a visible clickable element matching \"{needle}\" on tab #{tab_id}."));
+        }
+
+        let x = info.get("x").and_then(|v| v.as_f64()).ok_or("Missing click x coordinate")?;
+        let y = info.get("y").and_then(|v| v.as_f64()).ok_or("Missing click y coordinate")?;
+        let label = info.get("label").and_then(|v| v.as_str()).unwrap_or(needle).to_string();
+
+        Self::cdp_ws_send_batch(
+            &ws_url,
+            vec![
+                ("Input.dispatchMouseEvent", serde_json::json!({ "type": "mouseMoved", "x": x, "y": y })),
+                ("Input.dispatchMouseEvent", serde_json::json!({ "type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": 1 })),
+                ("Input.dispatchMouseEvent", serde_json::json!({ "type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1 })),
+            ],
+        )
+        .await?;
+
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let state = Self::cdp_eval_value(&ws_url, "({ url: location.href, title: document.title || '' })").await
+            .unwrap_or_else(|_| serde_json::json!({}));
+
+        Ok(PageActionResult {
+            tab_id,
+            url: state.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            title: state.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            detail: format!("Clicked \"{label}\" on tab #{tab_id}."),
+        })
+    }
+
+    pub async fn type_text(
+        &self,
+        tab_id: u64,
+        target_field: &str,
+        text: &str,
+        submit: bool,
+    ) -> Result<PageActionResult, String> {
+        if text.is_empty() || text.len() > 1000 {
+            return Err("text must be between 1 and 1000 characters.".to_string());
+        }
+        let ws_url = self.resolve_owned_tab_ws_url(tab_id).await?;
+        let field_json = serde_json::to_string(target_field.trim()).map_err(|e| e.to_string())?;
+        let expr = format!(
+            r#"(() => {{
+                const fieldNeedle = ({field_json}).toLowerCase();
+                const inputs = Array.from(document.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]), textarea, [contenteditable="true"]'));
+                let chosen = null;
+                let bestScore = -1;
+                for (const el of inputs) {{
+                    const r = el.getBoundingClientRect();
+                    if (r.width <= 0 || r.height <= 0 || el.disabled) continue;
+                    const id = el.id || '';
+                    const labelEl = id ? document.querySelector(`label[for="${{CSS.escape(id)}}"]`) : null;
+                    const meta = [
+                        el.getAttribute('aria-label') || '',
+                        el.getAttribute('placeholder') || '',
+                        el.getAttribute('name') || '',
+                        id,
+                        labelEl ? labelEl.innerText : ''
+                    ].join(' ').replace(/\s+/g, ' ').trim();
+                    const low = meta.toLowerCase();
+                    let score = 0;
+                    if (!fieldNeedle || fieldNeedle === 'first' || fieldNeedle === 'input') score = 1;
+                    else if (low === fieldNeedle) score = 4;
+                    else if (low.includes(fieldNeedle)) score = 3;
+                    else if (fieldNeedle === 'search' && (el.getAttribute('type') === 'search' || low.includes('search') || low.includes('query'))) score = 3;
+                    if (score > bestScore) {{
+                        bestScore = score;
+                        chosen = {{ el, meta: meta.slice(0, 60) || 'input' }};
+                    }}
+                }}
+                if (!chosen || bestScore <= 0) return {{ found: false }};
+                chosen.el.scrollIntoView({{ block: 'center', inline: 'center' }});
+                chosen.el.focus();
+                if ('value' in chosen.el) {{
+                    chosen.el.value = '';
+                    chosen.el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                }}
+                const isPassword = (chosen.el.getAttribute('type') || '').toLowerCase() === 'password';
+                return {{ found: true, field: chosen.meta, isPassword }};
+            }})()"#
+        );
+
+        let info = Self::cdp_eval_value(&ws_url, &expr).await?;
+        if !info.get("found").and_then(|v| v.as_bool()).unwrap_or(false) {
+            return Err(format!("Could not find a visible input matching \"{target_field}\" on tab #{tab_id}."));
+        }
+
+        let is_password = info.get("isPassword").and_then(|v| v.as_bool()).unwrap_or(false);
+        let field_name = info.get("field").and_then(|v| v.as_str()).unwrap_or("input").to_string();
+
+        let mut commands = vec![("Input.insertText", serde_json::json!({ "text": text }))];
+        if submit {
+            commands.push((
+                "Input.dispatchKeyEvent",
+                serde_json::json!({ "type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13 }),
+            ));
+            commands.push((
+                "Input.dispatchKeyEvent",
+                serde_json::json!({ "type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13 }),
+            ));
+        }
+
+        Self::cdp_ws_send_batch(&ws_url, commands).await?;
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let state = Self::cdp_eval_value(&ws_url, "({ url: location.href, title: document.title || '' })").await
+            .unwrap_or_else(|_| serde_json::json!({}));
+
+        let safe_summary = if is_password {
+            format!("Typed into password field \"{field_name}\" on tab #{tab_id}.")
+        } else {
+            format!("Typed \"{text}\" into \"{field_name}\" on tab #{tab_id}{}.", if submit { " and pressed Enter" } else { "" })
+        };
+
+        Ok(PageActionResult {
+            tab_id,
+            url: state.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            title: state.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            detail: safe_summary,
+        })
+    }
+
+    pub async fn scroll_page(
+        &self,
+        tab_id: u64,
+        direction: &str,
+    ) -> Result<PageActionResult, String> {
+        let dir = direction.trim().to_ascii_lowercase();
+        if !matches!(dir.as_str(), "up" | "down" | "top" | "bottom") {
+            return Err("direction must be one of: up, down, top, bottom.".to_string());
+        }
+        let ws_url = self.resolve_owned_tab_ws_url(tab_id).await?;
+        let dir_json = serde_json::to_string(&dir).map_err(|e| e.to_string())?;
+        let expr = format!(
+            r#"(() => {{
+                const d = {dir_json};
+                if (d === 'down') window.scrollBy(0, 500);
+                else if (d === 'up') window.scrollBy(0, -500);
+                else if (d === 'top') window.scrollTo(0, 0);
+                else if (d === 'bottom') window.scrollTo(0, document.documentElement.scrollHeight || document.body.scrollHeight || 0);
+                return {{ url: location.href, title: document.title || '', scrollY: Math.round(window.scrollY || 0) }};
+            }})()"#
+        );
+
+        let state = Self::cdp_eval_value(&ws_url, &expr).await?;
+        let scroll_y = state.get("scrollY").and_then(|v| v.as_i64()).unwrap_or(0);
+        Ok(PageActionResult {
+            tab_id,
+            url: state.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            title: state.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            detail: format!("Scrolled {dir} on tab #{tab_id} (scrollY={scroll_y}px)."),
+        })
+    }
+
+    async fn resolve_owned_tab_ws_url(&self, tab_id: u64) -> Result<String, String> {
+        let (port, target_id) = {
+            let guard = self.inner.lock().await;
+            let port = guard.port.ok_or_else(|| {
+                "Google Chrome is not running under ORBI control yet. Open a tab first.".to_string()
+            })?;
+            let owned = guard.registry.get(tab_id).ok_or_else(|| {
+                format!("Tab #{tab_id} is not an active ORBI-owned session tab.")
+            })?;
+            (port, owned.target_id.clone())
+        };
+
+        let client = build_loopback_client()?;
+        let targets = Self::fetch_targets(&client, port).await?;
+        let found = targets
+            .into_iter()
+            .find(|t| t.id == target_id)
+            .ok_or_else(|| format!("ORBI tab #{tab_id} is no longer open in Chrome."))?;
+
+        if !found.web_socket_debugger_url.starts_with(&format!("ws://127.0.0.1:{port}/")) {
+            return Err("Invalid or missing localhost CDP WebSocket debugger URL for tab.".to_string());
+        }
+        Ok(found.web_socket_debugger_url)
+    }
+
+    async fn cdp_ws_send_batch(
+        ws_url: &str,
+        commands: Vec<(&str, serde_json::Value)>,
+    ) -> Result<Vec<serde_json::Value>, String> {
+        let (mut ws_stream, _) = tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio_tungstenite::connect_async(ws_url),
+        )
+        .await
+        .map_err(|_| "Timed out connecting to Chrome tab WebSocket.".to_string())?
+        .map_err(|e| format!("Failed to connect to Chrome tab WebSocket: {e}"))?;
+
+        let mut results = Vec::with_capacity(commands.len());
+        for (idx, (method, params)) in commands.into_iter().enumerate() {
+            let req_id = (idx + 1) as u64;
+            let payload = serde_json::json!({
+                "id": req_id,
+                "method": method,
+                "params": params
+            });
+            ws_stream
+                .send(Message::Text(payload.to_string().into()))
+                .await
+                .map_err(|e| format!("CDP WebSocket send error: {e}"))?;
+
+            let resp = tokio::time::timeout(Duration::from_secs(5), async {
+                while let Some(msg) = ws_stream.next().await {
+                    let msg = msg.map_err(|e| format!("CDP WebSocket read error: {e}"))?;
+                    if let Message::Text(text) = msg {
+                        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
+                            if val.get("id").and_then(|v| v.as_u64()) == Some(req_id) {
+                                return Ok(val);
+                            }
+                        }
+                    }
+                }
+                Err("Chrome tab WebSocket closed before responding.".to_string())
+            })
+            .await
+            .map_err(|_| format!("Timed out waiting for CDP method {method}."))??;
+
+            if let Some(err) = resp.get("error") {
+                return Err(format!("CDP {method} error: {err}"));
+            }
+            results.push(resp.get("result").cloned().unwrap_or(serde_json::Value::Null));
+        }
+
+        let _ = ws_stream.close(None).await;
+        Ok(results)
+    }
+
+    async fn cdp_eval_value(ws_url: &str, expression: &str) -> Result<serde_json::Value, String> {
+        let mut results = Self::cdp_ws_send_batch(
+            ws_url,
+            vec![(
+                "Runtime.evaluate",
+                serde_json::json!({
+                    "expression": expression,
+                    "returnByValue": true,
+                    "awaitPromise": false
+                }),
+            )],
+        )
+        .await?;
+
+        let first = results.pop().unwrap_or(serde_json::Value::Null);
+        if let Some(exc) = first.get("exceptionDetails") {
+            return Err(format!("Page inspection exception: {exc}"));
+        }
+        Ok(first
+            .get("result")
+            .and_then(|r| r.get("value"))
+            .cloned()
+            .unwrap_or(serde_json::Value::Null))
+    }
+
     pub async fn shutdown_managed_child(&self) {
         let mut guard = self.inner.lock().await;
         if let Some(mut child) = guard.child.take() {
@@ -516,6 +895,7 @@ mod tests {
             title: "Google Gemini".into(),
             url: "https://gemini.google.com/app".into(),
             target_type: "page".into(),
+            web_socket_debugger_url: String::new(),
         }];
         let reconciled = reg.reconcile_with_targets(&live);
         assert_eq!(reconciled.len(), 1);
@@ -550,6 +930,83 @@ mod tests {
         assert!(closed.closed);
 
         // Clean up test Chrome process and temp profile directory
+        manager.shutdown_managed_child().await;
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn live_headless_chrome_cdp_page_interactions() {
+        use std::io::{Read, Write};
+        let status = detect_chrome_installation();
+        if !status.installed {
+            return;
+        }
+
+        // Serve a local HTTP test fixture page over 127.0.0.1 for safe, offline DOM testing
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind test HTTP server");
+        let server_port = listener.local_addr().unwrap().port();
+        let html = r#"<!doctype html><html><head><title>ORBI Test Page</title></head>
+<body style="height:2200px">
+  <label for="search-box">Search Docs</label>
+  <input id="search-box" type="text" placeholder="Search items" />
+  <button id="go-btn" onclick="document.getElementById('result').textContent='submitted:' + document.getElementById('search-box').value">Run Search</button>
+  <div id="result">idle</div>
+</body></html>"#;
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            html.len(),
+            html
+        );
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten().take(4) {
+                let mut s = stream;
+                let mut buf = [0u8; 512];
+                let _ = s.read(&mut buf);
+                let _ = s.write_all(response.as_bytes());
+            }
+        });
+
+        let temp_dir = std::env::temp_dir().join(format!("orbi_cdp_interact_test_{}", std::process::id()));
+        let manager = CdpManager::new();
+
+        let opened = manager
+            .open_tab(
+                temp_dir.clone(),
+                &format!("http://127.0.0.1:{server_port}/"),
+                true,
+                true,
+            )
+            .await
+            .expect("open local test page");
+
+        tokio::time::sleep(Duration::from_millis(400)).await;
+
+        let inspected = manager.inspect_page(opened.tab.tab_id).await.expect("inspect page");
+        assert_eq!(inspected.title, "ORBI Test Page");
+        assert!(inspected.interactive_elements.len() >= 2);
+
+        let typed = manager
+            .type_text(opened.tab.tab_id, "Search Docs", "tauri cdp", false)
+            .await
+            .expect("type text");
+        assert!(typed.detail.contains("tauri cdp"));
+
+        let clicked = manager
+            .click_element(opened.tab.tab_id, "Run Search")
+            .await
+            .expect("click button");
+        assert!(clicked.detail.contains("Run Search"));
+
+        // Verify DOM updated via inspect/eval
+        let ws = manager.resolve_owned_tab_ws_url(opened.tab.tab_id).await.unwrap();
+        let dom_val = CdpManager::cdp_eval_value(&ws, "document.getElementById('result').textContent")
+            .await
+            .unwrap();
+        assert_eq!(dom_val.as_str(), Some("submitted:tauri cdp"));
+
+        let scrolled = manager.scroll_page(opened.tab.tab_id, "down").await.expect("scroll down");
+        assert!(scrolled.detail.contains("scrollY="));
+
         manager.shutdown_managed_child().await;
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

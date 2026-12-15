@@ -7,6 +7,8 @@ import type {
   DesktopScanResult,
   OpenTabResult,
   OrbiTabInfo,
+  PageActionResult,
+  PageInspection,
   ResolvedWebsite,
 } from "./driver";
 import type { AllowlistedDesktopAppId } from "./schema";
@@ -47,5 +49,34 @@ export class TauriBrowserDriver implements BrowserDriver {
 
   async resolveWebsiteUrl(query: string): Promise<ResolvedWebsite> {
     return invoke<ResolvedWebsite>("resolve_website_url", { query });
+  }
+
+  async inspectPage(tabId: number): Promise<PageInspection> {
+    return invoke<PageInspection>("browser_inspect_page", { tabId });
+  }
+
+  async clickElement(tabId: number, targetText: string): Promise<PageActionResult> {
+    return invoke<PageActionResult>("browser_click_element", { tabId, targetText });
+  }
+
+  async typeText(
+    tabId: number,
+    targetField: string,
+    text: string,
+    submit = false,
+  ): Promise<PageActionResult> {
+    return invoke<PageActionResult>("browser_type_text", {
+      tabId,
+      targetField,
+      text,
+      submit,
+    });
+  }
+
+  async scrollPage(
+    tabId: number,
+    direction: "up" | "down" | "top" | "bottom",
+  ): Promise<PageActionResult> {
+    return invoke<PageActionResult>("browser_scroll_page", { tabId, direction });
   }
 }

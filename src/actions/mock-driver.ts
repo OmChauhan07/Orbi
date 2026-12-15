@@ -4,8 +4,11 @@ import type {
   CloseTabResult,
   DesktopLaunchResult,
   DesktopScanResult,
+  InteractiveElementInfo,
   OpenTabResult,
   OrbiTabInfo,
+  PageActionResult,
+  PageInspection,
   ResolvedWebsite,
 } from "./driver";
 import { buildGoogleSearchUrl, parseSafeHttpUrl, type AllowlistedDesktopAppId } from "./schema";
@@ -26,6 +29,7 @@ export class MockBrowserDriver implements BrowserDriver {
   private behavior: MockDriverBehavior;
   private nextTabId = 101;
   private tabs = new Map<number, OrbiTabInfo>();
+  private pageValues = new Map<number, Record<string, string>>();
   private runningApps: Set<AllowlistedDesktopAppId>;
 
   constructor(behavior: MockDriverBehavior = {}) {
@@ -170,6 +174,129 @@ export class MockBrowserDriver implements BrowserDriver {
       query: clean,
       url: buildGoogleSearchUrl(clean),
       method: "search_fallback",
+    };
+  }
+
+  private getOwnedTab(tabId: number): OrbiTabInfo {
+    const tab = this.tabs.get(tabId);
+    if (!tab) {
+      throw new Error(`Tab #${tabId} is not an active ORBI-owned session tab.`);
+    }
+    return tab;
+  }
+
+  private buildMockElements(tab: OrbiTabInfo): InteractiveElementInfo[] {
+    return [
+      {
+        index: 1,
+        tag: "input",
+        role: "textbox",
+        label: "Search",
+        inputType: "search",
+        placeholder: `Search ${tab.title}...`,
+      },
+      {
+        index: 2,
+        tag: "button",
+        role: "button",
+        label: "Search",
+      },
+      {
+        index: 3,
+        tag: "button",
+        role: "button",
+        label: "Get Started",
+      },
+      {
+        index: 4,
+        tag: "a",
+        role: "link",
+        label: "Pricing",
+      },
+      {
+        index: 5,
+        tag: "a",
+        role: "link",
+        label: "Documentation",
+      },
+    ];
+  }
+
+  async inspectPage(tabId: number): Promise<PageInspection> {
+    const tab = this.getOwnedTab(tabId);
+    return {
+      tabId: tab.tabId,
+      url: tab.url,
+      title: tab.title,
+      interactiveElements: this.buildMockElements(tab),
+    };
+  }
+
+  async clickElement(tabId: number, targetText: string): Promise<PageActionResult> {
+    const tab = this.getOwnedTab(tabId);
+    const needle = targetText.trim().toLowerCase();
+    const elements = this.buildMockElements(tab);
+    const matched = elements.find(
+      (el) =>
+        el.label.toLowerCase().includes(needle) ||
+        (el.placeholder?.toLowerCase().includes(needle) ?? false),
+    );
+    if (!matched) {
+      throw new Error(`No clickable element matching "${targetText}" found on tab #${tabId}.`);
+    }
+    return {
+      tabId: tab.tabId,
+      url: tab.url,
+      title: tab.title,
+      detail: `Clicked <${matched.tag}> "${matched.label}" on tab #${tabId}`,
+    };
+  }
+
+  async typeText(
+    tabId: number,
+    targetField: string,
+    text: string,
+    submit = false,
+  ): Promise<PageActionResult> {
+    const tab = this.getOwnedTab(tabId);
+    const needle = targetField.trim().toLowerCase();
+    const elements = this.buildMockElements(tab);
+    const matched = elements.find(
+      (el) =>
+        (el.tag === "input" || el.tag === "textarea") &&
+        (el.label.toLowerCase().includes(needle) ||
+          (el.placeholder?.toLowerCase().includes(needle) ?? false) ||
+          needle === "search" ||
+          needle === "prompt" ||
+          needle === "query" ||
+          needle === "input"),
+    );
+    if (!matched) {
+      throw new Error(`No editable input matching "${targetField}" found on tab #${tabId}.`);
+    }
+    const existing = this.pageValues.get(tabId) ?? {};
+    existing[matched.label] = text;
+    this.pageValues.set(tabId, existing);
+    return {
+      tabId: tab.tabId,
+      url: tab.url,
+      title: tab.title,
+      detail: submit
+        ? `Typed into "${matched.label}" and submitted on tab #${tabId}`
+        : `Typed into "${matched.label}" on tab #${tabId}`,
+    };
+  }
+
+  async scrollPage(
+    tabId: number,
+    direction: "up" | "down" | "top" | "bottom",
+  ): Promise<PageActionResult> {
+    const tab = this.getOwnedTab(tabId);
+    return {
+      tabId: tab.tabId,
+      url: tab.url,
+      title: tab.title,
+      detail: `Scrolled ${direction} on tab #${tabId}`,
     };
   }
 }

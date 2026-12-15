@@ -23,8 +23,28 @@ export class ProviderError extends Error {
   }
 }
 
+export interface PageSummaryContext {
+  tabId: number;
+  url: string;
+  title: string;
+  interactiveElements: Array<{
+    tag: string;
+    role: string;
+    text: string;
+    placeholder: string;
+  }>;
+}
+
 export interface ToolDefinition {
-  name: "open_tab" | "search_web" | "close_ORBI_tab" | "open_desktop_app";
+  name:
+    | "open_tab"
+    | "search_web"
+    | "close_ORBI_tab"
+    | "open_desktop_app"
+    | "inspect_page"
+    | "click_element"
+    | "type_text"
+    | "scroll_page";
   description: string;
   parameters: Record<string, string>;
 }
@@ -34,6 +54,7 @@ export interface GeneratePlanInput {
   availableTools: ToolDefinition[];
   systemInstruction: string;
   orbiOpenTabIds?: number[];
+  activePageContext?: PageSummaryContext | null;
   runningDesktopApps?: string[];
   repairFeedback?: string;
   resolveWebsiteUrl?: (query: string) => Promise<ResolvedWebsite>;

@@ -85,11 +85,56 @@ export const openDesktopAppActionSchema = z.strictObject({
   reason: z.string().trim().min(1).max(240),
 });
 
+export const inspectPageActionSchema = z.strictObject({
+  id: z.string().trim().min(1).max(64),
+  tool: z.literal("inspect_page"),
+  args: z.strictObject({
+    tabId: z.number().int().positive(),
+  }),
+  reason: z.string().trim().min(1).max(240),
+});
+
+export const clickElementActionSchema = z.strictObject({
+  id: z.string().trim().min(1).max(64),
+  tool: z.literal("click_element"),
+  args: z.strictObject({
+    tabId: z.number().int().positive(),
+    targetText: z.string().trim().min(1).max(200),
+  }),
+  reason: z.string().trim().min(1).max(240),
+});
+
+export const typeTextActionSchema = z.strictObject({
+  id: z.string().trim().min(1).max(64),
+  tool: z.literal("type_text"),
+  args: z.strictObject({
+    tabId: z.number().int().positive(),
+    targetField: z.string().trim().min(1).max(120),
+    text: z.string().min(1).max(1000),
+    submit: z.boolean().optional(),
+  }),
+  reason: z.string().trim().min(1).max(240),
+});
+
+export const scrollPageActionSchema = z.strictObject({
+  id: z.string().trim().min(1).max(64),
+  tool: z.literal("scroll_page"),
+  args: z.strictObject({
+    tabId: z.number().int().positive(),
+    direction: z.enum(["up", "down", "top", "bottom"]),
+  }),
+  reason: z.string().trim().min(1).max(240),
+});
+
 export const browserActionSchema = z.discriminatedUnion("tool", [
   openTabActionSchema,
   searchWebActionSchema,
   closeOrbiTabActionSchema,
   openDesktopAppActionSchema,
+  inspectPageActionSchema,
+  clickElementActionSchema,
+  typeTextActionSchema,
+  scrollPageActionSchema,
 ]);
 
 export const actionPlanEnvelopeSchema = z

@@ -739,3 +739,6 @@ Per explicit owner decisions on 2026-12-15:
 2. **Safe desktop app scanning & allowlisted launch (`open_desktop_app`):**
    - ORBI may scan currently visible Windows desktop applications (process name + window title via native Win32 `EnumWindows`—no screenshots, no webpage/document content capture, and no arbitrary mouse/keyboard injection).
    - ORBI adds a 4th allowlisted tool `open_desktop_app` accepting only a fixed static `appId` enum (`chrome`, `vscode`, `notepad`, `calculator`, `terminal`, `explorer`, `edge`) mapped in Rust to known Windows executables/launchers after explicit plan approval.
+3. **V2 Controlled Page Interactions (ORBI-Owned Tabs Only):**
+   - Adds parameterized, human-approved page actions (`inspect_page`, `click_element`, `type_text`, `scroll_page`) executed via localhost CDP WebSocket exclusively on session-owned ORBI Chrome tabs.
+   - Webpage text returned by `inspect_page` is treated strictly as untrusted data. No model-generated JavaScript execution (`eval`) is permitted.

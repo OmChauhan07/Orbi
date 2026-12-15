@@ -20,7 +20,7 @@ pub fn gemini_action_plan_schema() -> Value {
                     "type": "OBJECT",
                     "properties": {
                         "id": { "type": "STRING" },
-                        "tool": { "type": "STRING", "enum": ["open_tab", "search_web", "close_ORBI_tab", "open_desktop_app"] },
+                        "tool": { "type": "STRING", "enum": ["open_tab", "search_web", "close_ORBI_tab", "open_desktop_app", "inspect_page", "click_element", "type_text", "scroll_page"] },
                         "reason": { "type": "STRING" },
                         "args": {
                             "type": "OBJECT",
@@ -29,7 +29,12 @@ pub fn gemini_action_plan_schema() -> Value {
                                 "active": { "type": "BOOLEAN" },
                                 "query": { "type": "STRING" },
                                 "tabId": { "type": "INTEGER" },
-                                "appId": { "type": "STRING", "enum": ["chrome", "vscode", "notepad", "calculator", "terminal", "explorer", "edge"] }
+                                "appId": { "type": "STRING", "enum": ["chrome", "vscode", "notepad", "calculator", "terminal", "explorer", "edge"] },
+                                "targetText": { "type": "STRING" },
+                                "targetField": { "type": "STRING" },
+                                "text": { "type": "STRING" },
+                                "submit": { "type": "BOOLEAN" },
+                                "direction": { "type": "STRING", "enum": ["up", "down", "top", "bottom"] }
                             }
                         }
                     },

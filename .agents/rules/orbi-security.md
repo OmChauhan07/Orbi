@@ -7,7 +7,7 @@ trigger: model_decision
 
 Apply these rules whenever editing `src/`, `src-tauri/`, or `tests/`:
 
-1. **Tool Allowlist Only:** Only `open_tab`, `search_web`, `close_ORBI_tab`, and `open_desktop_app` (restricted to a static `appId` allowlist in Rust) may exist in the action schema and executor (max 5 actions, unique IDs, strict schemas).
+1. **Tool Allowlist Only:** Only `open_tab`, `search_web`, `close_ORBI_tab`, `open_desktop_app` (static `appId` allowlist), `inspect_page`, `click_element`, `type_text`, and `scroll_page` (ORBI-owned Chrome tabs only) may exist in the action schema and executor (max 5 actions, unique IDs, strict schemas).
 2. **URL Protocol Enforcement:** Validate every URL strictly with `URL` in TypeScript (`src/actions/schema.ts`) and `validate_http_url` in Rust (`src-tauri/src/browser/cdp.rs`) to accept only `http:` and `https:`.
 3. **No Code/Shell/UI Injection:** Never introduce `eval`, `new Function`, screenshots/pixel capture without separate review, arbitrary mouse/keyboard injection, or arbitrary Rust shell/process execution commands.
 4. **Minimal Capabilities:** Do not broaden `src-tauri/capabilities/` beyond explicit, reviewed commands.

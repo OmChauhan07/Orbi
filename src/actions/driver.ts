@@ -49,6 +49,29 @@ export interface ResolvedWebsite {
   method: string;
 }
 
+export interface InteractiveElementInfo {
+  index: number;
+  tag: string;
+  role: string;
+  label: string;
+  inputType?: string | null;
+  placeholder?: string | null;
+}
+
+export interface PageInspection {
+  tabId: number;
+  url: string;
+  title: string;
+  interactiveElements: InteractiveElementInfo[];
+}
+
+export interface PageActionResult {
+  tabId: number;
+  url: string;
+  title: string;
+  detail: string;
+}
+
 export interface BrowserDriver {
   readonly name: string;
   getStatus(): Promise<BrowserDriverStatus>;
@@ -59,4 +82,16 @@ export interface BrowserDriver {
   scanDesktopApps(): Promise<DesktopScanResult>;
   openDesktopApp(appId: AllowlistedDesktopAppId): Promise<DesktopLaunchResult>;
   resolveWebsiteUrl(query: string): Promise<ResolvedWebsite>;
+  inspectPage(tabId: number): Promise<PageInspection>;
+  clickElement(tabId: number, targetText: string): Promise<PageActionResult>;
+  typeText(
+    tabId: number,
+    targetField: string,
+    text: string,
+    submit?: boolean,
+  ): Promise<PageActionResult>;
+  scrollPage(
+    tabId: number,
+    direction: "up" | "down" | "top" | "bottom",
+  ): Promise<PageActionResult>;
 }

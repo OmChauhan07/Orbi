@@ -131,6 +131,54 @@ describe("validateActionPlan", () => {
     });
     expect(tooMany.ok).toBe(false);
   });
+
+  it("validates controlled V2 page actions and rejects malformed page args", () => {
+    const valid = validateActionPlan({
+      summary: "Inspect, type, click, and scroll on an ORBI tab",
+      needsClarification: false,
+      actions: [
+        {
+          id: "p-1",
+          tool: "inspect_page",
+          args: { tabId: 1 },
+          reason: "Discover interactive DOM controls",
+        },
+        {
+          id: "p-2",
+          tool: "type_text",
+          args: { tabId: 1, targetField: "Search", text: "tauri cdp", submit: true },
+          reason: "Enter query into search box",
+        },
+        {
+          id: "p-3",
+          tool: "click_element",
+          args: { tabId: 1, targetText: "Pricing" },
+          reason: "Navigate to pricing section",
+        },
+        {
+          id: "p-4",
+          tool: "scroll_page",
+          args: { tabId: 1, direction: "down" },
+          reason: "Scroll down for more results",
+        },
+      ],
+    });
+    expect(valid.ok).toBe(true);
+
+    const invalidDirection = validateActionPlan({
+      summary: "Bad scroll direction",
+      needsClarification: false,
+      actions: [
+        {
+          id: "p-bad",
+          tool: "scroll_page",
+          args: { tabId: 1, direction: "sideways" },
+          reason: "Invalid",
+        },
+      ],
+    });
+    expect(invalidDirection.ok).toBe(false);
+  });
 });
 
 describe("buildGoogleSearchUrl", () => {

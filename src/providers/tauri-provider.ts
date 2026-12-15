@@ -78,6 +78,7 @@ export class TauriLLMProvider implements LLMProvider {
           })),
           orbiOpenTabIds: input.orbiOpenTabIds ?? [],
           runningDesktopApps: input.runningDesktopApps ?? [],
+          activePageContext: input.activePageContext ?? null,
           repairFeedback: input.repairFeedback ?? null,
         },
       });
