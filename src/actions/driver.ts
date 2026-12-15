@@ -43,6 +43,12 @@ export interface DesktopLaunchResult {
   detail: string;
 }
 
+export interface ResolvedWebsite {
+  query: string;
+  url: string;
+  method: string;
+}
+
 export interface BrowserDriver {
   readonly name: string;
   getStatus(): Promise<BrowserDriverStatus>;
@@ -52,4 +58,5 @@ export interface BrowserDriver {
   listOrbiTabs(): Promise<OrbiTabInfo[]>;
   scanDesktopApps(): Promise<DesktopScanResult>;
   openDesktopApp(appId: AllowlistedDesktopAppId): Promise<DesktopLaunchResult>;
+  resolveWebsiteUrl(query: string): Promise<ResolvedWebsite>;
 }

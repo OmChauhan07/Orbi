@@ -6,8 +6,9 @@ import type {
   DesktopScanResult,
   OpenTabResult,
   OrbiTabInfo,
+  ResolvedWebsite,
 } from "./driver";
-import { parseSafeHttpUrl, type AllowlistedDesktopAppId } from "./schema";
+import { buildGoogleSearchUrl, parseSafeHttpUrl, type AllowlistedDesktopAppId } from "./schema";
 
 export interface MockDriverBehavior {
   chromeInstalled?: boolean;
@@ -147,6 +148,28 @@ export class MockBrowserDriver implements BrowserDriver {
       detail: alreadyOpen
         ? `Focused running ${appId} window.`
         : `Launched ${appId} desktop app (Mock).`,
+    };
+  }
+
+  async resolveWebsiteUrl(query: string): Promise<ResolvedWebsite> {
+    const clean = query.trim();
+    const lower = clean.toLowerCase();
+    const mockMap: Record<string, string> = {
+      perplexity: "https://www.perplexity.ai",
+      render: "https://render.com",
+      leetcode: "https://leetcode.com",
+      stripe: "https://stripe.com",
+      lovable: "https://lovable.dev",
+      bolt: "https://bolt.new",
+      hostinger: "https://www.hostinger.com",
+    };
+    if (mockMap[lower]) {
+      return { query: clean, url: mockMap[lower], method: "curated" };
+    }
+    return {
+      query: clean,
+      url: buildGoogleSearchUrl(clean),
+      method: "search_fallback",
     };
   }
 }

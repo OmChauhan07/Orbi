@@ -355,4 +355,27 @@ describe("OrbiOrchestrator integration (Stories A, C, D, E, F & safety)", () => 
       });
     }
   });
+
+  it("resolves arbitrary website names via driver resolver instead of stopping on Google search", async () => {
+    const driver = new MockBrowserDriver();
+    const provider = new MockProvider();
+    const orchestrator = new OrbiOrchestrator(driver);
+
+    const planned = await orchestrator.createPlan(
+      provider,
+      "open perplexity and render in diffrent tabs",
+    );
+    expect(planned.kind).toBe("plan");
+    if (planned.kind !== "plan") return;
+
+    expect(planned.plan.actions).toHaveLength(2);
+    expect(planned.plan.actions[0]).toMatchObject({
+      tool: "open_tab",
+      args: { url: "https://www.perplexity.ai" },
+    });
+    expect(planned.plan.actions[1]).toMatchObject({
+      tool: "open_tab",
+      args: { url: "https://render.com" },
+    });
+  });
 });

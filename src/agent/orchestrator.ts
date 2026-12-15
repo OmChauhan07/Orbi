@@ -188,6 +188,7 @@ export class OrbiOrchestrator {
     const runningDesktopApps = desktopScan.runningAppIds;
 
     const requestPlanWithNetworkRetry = async (repairFeedback?: string): Promise<unknown> => {
+      const resolveWebsiteUrl = (query: string) => this.driver.resolveWebsiteUrl(query);
       try {
         return await provider.generateActionPlan({
           userRequest: trimmed,
@@ -195,6 +196,7 @@ export class OrbiOrchestrator {
           systemInstruction: V1_SYSTEM_INSTRUCTION,
           orbiOpenTabIds,
           runningDesktopApps,
+          resolveWebsiteUrl,
           ...(repairFeedback ? { repairFeedback } : {}),
         });
       } catch (err) {
@@ -205,6 +207,7 @@ export class OrbiOrchestrator {
             systemInstruction: V1_SYSTEM_INSTRUCTION,
             orbiOpenTabIds,
             runningDesktopApps,
+            resolveWebsiteUrl,
             ...(repairFeedback ? { repairFeedback } : {}),
           });
         }

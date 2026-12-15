@@ -7,6 +7,7 @@ import type {
   DesktopScanResult,
   OpenTabResult,
   OrbiTabInfo,
+  ResolvedWebsite,
 } from "./driver";
 import type { AllowlistedDesktopAppId } from "./schema";
 
@@ -42,5 +43,9 @@ export class TauriBrowserDriver implements BrowserDriver {
 
   async openDesktopApp(appId: AllowlistedDesktopAppId): Promise<DesktopLaunchResult> {
     return invoke<DesktopLaunchResult>("open_desktop_app", { appId });
+  }
+
+  async resolveWebsiteUrl(query: string): Promise<ResolvedWebsite> {
+    return invoke<ResolvedWebsite>("resolve_website_url", { query });
   }
 }

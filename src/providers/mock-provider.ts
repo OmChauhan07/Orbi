@@ -263,6 +263,20 @@ export class MockProvider implements LLMProvider {
           continue;
         }
 
+        if (mode === "open" && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(target)) {
+          const domainUrl = parseSafeHttpUrl(`https://${target}`);
+          if (domainUrl) {
+            labels.push(domainUrl.hostname);
+            actions.push({
+              id: `act-${actions.length + 1}`,
+              tool: "open_tab",
+              args: { url: domainUrl.href, active: true },
+              reason: `Open ${domainUrl.href} in a new Chrome tab`,
+            });
+            continue;
+          }
+        }
+
         const knownUrl = mode === "open" ? resolveKnownServiceUrl(target) : null;
         if (knownUrl) {
           labels.push(target);
@@ -273,6 +287,24 @@ export class MockProvider implements LLMProvider {
             reason: `Open ${target} (${knownUrl}) in a separate Chrome tab`,
           });
           continue;
+        }
+
+        if (mode === "open" && input.resolveWebsiteUrl) {
+          try {
+            const resolved = await input.resolveWebsiteUrl(target);
+            if (resolved.method !== "search_fallback" && parseSafeHttpUrl(resolved.url)) {
+              labels.push(target);
+              actions.push({
+                id: `act-${actions.length + 1}`,
+                tool: "open_tab",
+                args: { url: resolved.url, active: true },
+                reason: `Resolved ${target} to ${resolved.url} and opening in a separate tab`,
+              });
+              continue;
+            }
+          } catch {
+            // Fall through to clean per-target search_web
+          }
         }
 
         labels.push(target);

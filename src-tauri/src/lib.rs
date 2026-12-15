@@ -5,8 +5,8 @@ pub mod providers;
 pub mod voice_offline;
 
 use crate::browser::{
-    BrowserDriverStatus, CdpManager, CloseTabResult, OpenTabResult, OrbiTabInfo,
-    detect_chrome_installation as probe_chrome,
+    BrowserDriverStatus, CdpManager, CloseTabResult, OpenTabResult, OrbiTabInfo, ResolvedWebsite,
+    detect_chrome_installation as probe_chrome, resolve_website_url as resolve_site_url,
 };
 use crate::credentials::{
     ProviderCredentialStatus, ProviderKind, credential_status, delete_keyring_key,
@@ -238,6 +238,11 @@ async fn browser_list_orbi_tabs(
 }
 
 #[tauri::command]
+async fn resolve_website_url(query: String) -> ResolvedWebsite {
+    resolve_site_url(&query).await
+}
+
+#[tauri::command]
 async fn scan_desktop_apps() -> DesktopScanResult {
     tauri::async_runtime::spawn_blocking(scan_visible_desktop)
         .await
@@ -391,6 +396,7 @@ pub fn run() {
             browser_open_tab,
             browser_close_orbi_tab,
             browser_list_orbi_tabs,
+            resolve_website_url,
             scan_desktop_apps,
             open_desktop_app,
             transcribe_voice_audio

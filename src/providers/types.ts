@@ -1,3 +1,4 @@
+import type { ResolvedWebsite } from "../actions/driver";
 import type { ActionPlanEnvelope } from "../actions/schema";
 
 export type ProviderId = "mock" | "gemini" | "groq";
@@ -35,6 +36,7 @@ export interface GeneratePlanInput {
   orbiOpenTabIds?: number[];
   runningDesktopApps?: string[];
   repairFeedback?: string;
+  resolveWebsiteUrl?: (query: string) => Promise<ResolvedWebsite>;
 }
 
 export interface ProviderConnectionResult {

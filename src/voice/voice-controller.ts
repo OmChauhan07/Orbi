@@ -254,6 +254,10 @@ export class VoiceController {
 
   getBackend(): VoiceInputBackend {
     const canMedia = isMediaRecorderSupported() && Boolean(this.transcriber);
+    // In Windows Tauri WebView2, browser SpeechRecognition always throws `network`; never select it.
+    if (isTauriRuntime()) {
+      return canMedia ? "media-recorder" : "unavailable";
+    }
     if ((this.preferMediaRecorder || this.speechRecognitionBlocked) && canMedia) {
       return "media-recorder";
     }
