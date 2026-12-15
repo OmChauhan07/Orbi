@@ -37,6 +37,13 @@ const KNOWN_SERVICE_URLS: Record<string, string> = {
   npm: "https://www.npmjs.com",
   pypi: "https://pypi.org",
   mdn: "https://developer.mozilla.org",
+  neon: "https://neon.tech",
+  neondb: "https://neon.tech",
+  "neon db": "https://neon.tech",
+  mongodb: "https://www.mongodb.com",
+  postgresql: "https://www.postgresql.org",
+  postgres: "https://www.postgresql.org",
+  redis: "https://redis.io",
 };
 
 const DESKTOP_APP_ALIASES: Array<{ pattern: RegExp; appId: AllowlistedDesktopAppId; label: string }> = [
@@ -57,8 +64,8 @@ export interface MockProviderOptions {
 }
 
 /**
- * Splits multi-target user commands (e.g., "open supabase, firebase in a different tab")
- * into individual ordered targets without turning the full sentence into a search query.
+ * Splits multi-target user commands (e.g., "open supabase and node DB in diffrent tabs")
+ * into clean individual targets while tolerating common spelling variations.
  */
 export function extractMultiTargets(rawRequest: string): {
   mode: "open" | "search";
@@ -71,10 +78,11 @@ export function extractMultiTargets(rawRequest: string): {
     .replace(/^(please\s+)?(can\s+you\s+)?/i, "")
     .replace(/^(open|launch|start|load|go\s+to|visit|search(\s+google)?(\s+for)?)\s+/i, "")
     .replace(
-      /\s+(in|on|into)\s+(a\s+|an\s+|two\s+|three\s+|four\s+|five\s+)?(different|separate|new|individual|each)\s+tabs?(\s+in\s+(google\s+)?chrome)?[.!?]*$/i,
+      /\s+(?:in|on|into|with)\s+(?:a\s+|an\s+|two\s+|three\s+|four\s+|five\s+|its\s+)?(?:own\s+)?(?:dif+e?r[ae]?nt|sep[ae]?r[ae]?te|new|other|another|individual|each|multiple)\s+tabs?(?:\s+(?:in|on)\s+(?:google\s+)?chrome)?[.!?]*$/i,
       "",
     )
-    .replace(/\s+(in|on)\s+(google\s+)?chrome[.!?]*$/i, "")
+    .replace(/\s+(?:in|on|into)\s+(?:a\s+)?(?:new\s+)?tabs?(?:\s+(?:in|on)\s+(?:google\s+)?chrome)?[.!?]*$/i, "")
+    .replace(/\s+(?:in|on)\s+(?:google\s+)?chrome[.!?]*$/i, "")
     .replace(/[.!?]+$/g, "")
     .trim();
 
@@ -83,7 +91,12 @@ export function extractMultiTargets(rawRequest: string): {
 
   const rawParts = cleaned
     .split(/\s*(?:,|\band\b|&|\+)\s*/i)
-    .map((part) => part.replace(/^(the\s+)?(official\s+)?/i, "").replace(/\s+(website|site|app|docs|documentation)$/i, "").trim())
+    .map((part) =>
+      part
+        .replace(/^(?:the\s+)?(?:official\s+)?/i, "")
+        .replace(/\s+(?:website|site|app|docs|documentation)$/i, "")
+        .trim(),
+    )
     .filter((part) => part.length > 0);
 
   const unique: string[] = [];
@@ -112,14 +125,9 @@ function matchDesktopApp(target: string): { appId: AllowlistedDesktopAppId; labe
 }
 
 function resolveKnownServiceUrl(target: string): string | null {
-  const normalized = target.trim().toLowerCase();
+  const normalized = target.trim().toLowerCase().replace(/\s+/g, " ");
   if (KNOWN_SERVICE_URLS[normalized]) {
     return KNOWN_SERVICE_URLS[normalized];
-  }
-  for (const [key, url] of Object.entries(KNOWN_SERVICE_URLS)) {
-    if (normalized === key || normalized.includes(key)) {
-      return url;
-    }
   }
   return null;
 }

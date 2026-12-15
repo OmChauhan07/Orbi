@@ -200,7 +200,7 @@ pub fn detect_chrome_installation() -> BrowserDriverStatus {
 fn build_loopback_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .no_proxy()
-        .timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(2))
         .build()
         .map_err(|e| format!("Failed to initialize CDP HTTP client: {e}"))
 }
@@ -393,7 +393,17 @@ impl CdpManager {
         };
 
         let client = build_loopback_client()?;
-        let live_targets = Self::fetch_targets(&client, port).await?;
+        let live_targets = match Self::fetch_targets(&client, port).await {
+            Ok(targets) => targets,
+            Err(_) => {
+                // Chrome was likely closed manually by the user; reset stale CDP session cleanly.
+                let mut guard = self.inner.lock().await;
+                guard.port = None;
+                guard.child = None;
+                guard.registry = SessionTabRegistry::new();
+                return Ok(Vec::new());
+            }
+        };
 
         let mut guard = self.inner.lock().await;
         Ok(guard.registry.reconcile_with_targets(&live_targets))

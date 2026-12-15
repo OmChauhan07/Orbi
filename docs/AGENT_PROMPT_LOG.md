@@ -156,3 +156,26 @@ Durable ledger of substantive instructions, scope decisions, and corrections giv
 - `src-tauri/Cargo.toml`, `src-tauri/src/lib.rs`, `src-tauri/src/providers/mod.rs`, `src-tauri/src/providers/gemini.rs`, `src-tauri/src/providers/groq.rs`
 - `index.html`, `src/styles.css`, `src/main.ts`, `src/storage/local-store.ts`, `src/voice/voice-controller.ts`, `README.md`
 - `tests/unit/providers-and-storage.test.ts`
+
+---
+
+## P-008 — Fix Voice Mode network error, multi-target typo parsing, and stuck planning state
+- **Date:** 2026-12-15
+- **Agent:** Antigravity
+- **Related:** Phase 1, Phase 3, Phase 5; FR-008, FR-015, FR-020, FR-022, FR-023
+- **Status:** Completed
+- **Prompt type:** Summarized user bug report
+
+### Prompt
+> Fix three reported bugs: (1) Voice Mode throwing a `network` error on WebView2 startup, (2) `"open supabase and node DB in diffrent tabs"` leaving `"in diffrent tabs"` inside the second `search_web` query, and (3) submitting a second prompt staying stuck on `"Planning"`.
+
+### Outcome
+- Updated `src/voice/voice-controller.ts` to prefer `MediaRecorder` + Web Audio silence detection + 16kHz PCM WAV encoding on Tauri WebView2 (and auto-fallback on `SpeechRecognition` `"network"` errors), paired with `src-tauri/src/voice_offline.rs` (`System.Speech` offline WAV fallback when no Groq/Gemini key is configured).
+- Updated `src/providers/mock-provider.ts` (`extractMultiTargets` & exact `resolveKnownServiceUrl`) to strip common spelling variants (`diffrent`, `seperate`, etc.) and avoid false partial matches.
+- Hardened `src/agent/orchestrator.ts` (2.5s bounded non-fatal context probing), `src-tauri/src/browser/cdp.rs` (2s loopback timeout + stale CDP reset if Chrome was closed), `src-tauri/src/lib.rs` (async `spawn_blocking` desktop scan), and `src/main.ts` (`planningInFlight` lock, full `try/catch/finally`, clearing `pendingPlan` before execution).
+- Added regression tests, ran `npm run check`, `cargo test`, `tauri build --no-bundle`, and pushed to `origin/main`.
+
+### Files / evidence
+- `src-tauri/src/voice_offline.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/browser/cdp.rs`
+- `src/voice/voice-controller.ts`, `src/providers/mock-provider.ts`, `src/agent/orchestrator.ts`, `src/main.ts`
+- `tests/unit/providers-and-storage.test.ts`, `tests/integration/orchestrator.test.ts`

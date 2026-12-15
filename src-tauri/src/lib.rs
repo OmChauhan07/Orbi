@@ -2,6 +2,7 @@ pub mod browser;
 pub mod credentials;
 pub mod desktop;
 pub mod providers;
+pub mod voice_offline;
 
 use crate::browser::{
     BrowserDriverStatus, CdpManager, CloseTabResult, OpenTabResult, OrbiTabInfo,
@@ -237,8 +238,14 @@ async fn browser_list_orbi_tabs(
 }
 
 #[tauri::command]
-fn scan_desktop_apps() -> DesktopScanResult {
-    scan_visible_desktop()
+async fn scan_desktop_apps() -> DesktopScanResult {
+    tauri::async_runtime::spawn_blocking(scan_visible_desktop)
+        .await
+        .unwrap_or_else(|_| DesktopScanResult {
+            visible_windows: Vec::new(),
+            running_app_ids: Vec::new(),
+            installed_app_ids: Vec::new(),
+        })
 }
 
 #[tauri::command]
@@ -293,9 +300,22 @@ async fn transcribe_voice_audio(
         }
     }
 
+    if clean_mime == "audio/wav" {
+        let offline_b64 = audio_base64.clone();
+        let text = tauri::async_runtime::spawn_blocking(move || voice_offline::transcribe_wav_offline(&offline_b64))
+            .await
+            .map_err(|e| ProviderCommandError::new("UNKNOWN", format!("Speech task failed: {e}"), false).into_command_err())?
+            .map_err(|msg| ProviderCommandError::new("UNKNOWN", msg, false).into_command_err())?;
+
+        return Ok(VoiceTranscriptionResult {
+            text,
+            provider_id: "windows-offline".to_string(),
+        });
+    }
+
     Err(ProviderCommandError::new(
         "NOT_CONFIGURED",
-        "Browser SpeechRecognition is unavailable here, and no Groq or Gemini API key is configured for audio transcription fallback.",
+        "No Groq or Gemini API key is configured, and offline fallback requires WAV audio.",
         false,
     )
     .into_command_err())

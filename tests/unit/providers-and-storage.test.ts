@@ -7,6 +7,7 @@ import { MAX_HISTORY_ENTRIES, OrbiLocalStore } from "../../src/storage/local-sto
 import {
   VoiceController,
   VoiceSpeaker,
+  encodePcm16Wav,
   parseVoiceDecision,
   summarizeExecutionForSpeech,
   summarizePlanForSpeech,
@@ -194,5 +195,10 @@ describe("providers, local store, and voice mode", () => {
 
     const speaker = new VoiceSpeaker(null);
     expect(speaker.isSupported()).toBe(false);
+
+    const wav = encodePcm16Wav(new Float32Array([0, 0.5, -0.5, 0]), 16_000);
+    expect(wav.byteLength).toBe(44 + 8);
+    expect(String.fromCharCode(wav[0]!, wav[1]!, wav[2]!, wav[3]!)).toBe("RIFF");
+    expect(String.fromCharCode(wav[8]!, wav[9]!, wav[10]!, wav[11]!)).toBe("WAVE");
   });
 });

@@ -309,4 +309,50 @@ describe("OrbiOrchestrator integration (Stories A, C, D, E, F & safety)", () => 
     expect(run.outcome).toBe("completed");
     expect(await driver.listOrbiTabs()).toHaveLength(2);
   });
+
+  it("handles typos like 'open supabase and node DB in diffrent tabs' cleanly and supports consecutive prompts even if driver probing fails", async () => {
+    const driver = new MockBrowserDriver();
+    const provider = new MockProvider();
+    const orchestrator = new OrbiOrchestrator(driver);
+
+    const firstPlan = await orchestrator.createPlan(
+      provider,
+      "open supabase and node DB in diffrent tabs",
+    );
+    expect(firstPlan.kind).toBe("plan");
+    if (firstPlan.kind !== "plan") return;
+
+    expect(firstPlan.plan.actions).toHaveLength(2);
+    expect(firstPlan.plan.actions[0]).toMatchObject({
+      tool: "open_tab",
+      args: { url: "https://supabase.com" },
+    });
+    expect(firstPlan.plan.actions[1]).toMatchObject({
+      tool: "search_web",
+      args: { query: "node DB" },
+    });
+
+    await orchestrator.executeApprovedPlan(firstPlan.plan, {
+      userRequest: "open supabase and node DB in diffrent tabs",
+      providerId: provider.id,
+      model: provider.model,
+    });
+
+    // Simulate Chrome/desktop context probe failing before second prompt
+    driver.listOrbiTabs = async () => {
+      throw new Error("Simulated closed Chrome port");
+    };
+    driver.scanDesktopApps = async () => {
+      throw new Error("Simulated desktop scan failure");
+    };
+
+    const secondPlan = await orchestrator.createPlan(provider, "Open Claude");
+    expect(secondPlan.kind).toBe("plan");
+    if (secondPlan.kind === "plan") {
+      expect(secondPlan.plan.actions[0]).toMatchObject({
+        tool: "open_tab",
+        args: { url: "https://claude.ai" },
+      });
+    }
+  });
 });

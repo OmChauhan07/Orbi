@@ -130,6 +130,7 @@ async function bootstrap(): Promise<void> {
     repaired: boolean;
   } | null = null;
   let expanded = false;
+  let planningInFlight = false;
   let voiceModeActive = false;
   let voicePhase: "idle" | "listening_task" | "listening_confirm" = "idle";
   let pendingConsentAction: "mic" | "voice_mode" = "mic";
@@ -582,10 +583,11 @@ async function bootstrap(): Promise<void> {
   };
 
   const runPlanning = async (userRequest: string, fromVoiceMode = false): Promise<void> => {
-    if (orchestrator.isExecuting()) return;
+    if (orchestrator.isExecuting() || planningInFlight) return;
     const trimmed = userRequest.trim();
     if (!trimmed) return;
 
+    planningInFlight = true;
     showError(null);
     clearPlanCards();
     setOrbState("planning");
@@ -593,14 +595,19 @@ async function bootstrap(): Promise<void> {
 
     try {
       const provider = createActiveProvider();
-      const result = await orchestrator.createPlan(provider, trimmed);
+      const result = await Promise.race([
+        orchestrator.createPlan(provider, trimmed),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error("Planning timed out. Please try again.")), 35_000),
+        ),
+      ]);
 
       if (result.kind === "error") {
         setOrbState("error");
         showError(result.message);
         announce(result.message);
         if (fromVoiceMode || prefs.speakResponses) {
-          await speakIfEnabled(result.message);
+          void speakIfEnabled(result.message);
         }
         return;
       }
@@ -641,12 +648,22 @@ async function bootstrap(): Promise<void> {
       announce("Action plan ready for review. Approve to execute.");
 
       if (fromVoiceMode || prefs.speakResponses) {
-        await speakIfEnabled(summarizePlanForSpeech(result.plan));
         if (voiceModeActive && prefs.voiceAutoConfirm) {
-          startVoiceListening("listening_confirm");
+          await speakIfEnabled(summarizePlanForSpeech(result.plan));
+          if (voiceModeActive) {
+            startVoiceListening("listening_confirm");
+          }
+        } else {
+          void speakIfEnabled(summarizePlanForSpeech(result.plan));
         }
       }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to generate action plan.";
+      setOrbState("error");
+      showError(msg);
+      announce(msg);
     } finally {
+      planningInFlight = false;
       if (el.planBtn) el.planBtn.disabled = false;
     }
   };
@@ -655,6 +672,7 @@ async function bootstrap(): Promise<void> {
     if (!pendingPlan || orchestrator.isExecuting()) return;
     const { plan, userRequest } = pendingPlan;
     const provider = createActiveProvider();
+    pendingPlan = null;
 
     showError(null);
     setOrbState("executing");
@@ -676,7 +694,6 @@ async function bootstrap(): Promise<void> {
       renderPlanSteps(report.steps, true);
       store.appendHistory(report);
       renderHistory();
-      await Promise.all([renderSessionTabs(), refreshChromeStatus(), refreshDesktopScan()]);
 
       if (report.outcome === "completed") {
         setOrbState("idle");
@@ -689,15 +706,17 @@ async function bootstrap(): Promise<void> {
         showError("One or more actions failed. Check step details above.");
       }
 
+      void Promise.all([renderSessionTabs(), refreshChromeStatus(), refreshDesktopScan()]);
+
       if (voiceModeActive || prefs.speakResponses) {
-        await speakIfEnabled(summarizeExecutionForSpeech(report));
+        void speakIfEnabled(summarizeExecutionForSpeech(report));
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Execution failed.";
       setOrbState("error");
       showError(msg);
       if (voiceModeActive || prefs.speakResponses) {
-        await speakIfEnabled(msg);
+        void speakIfEnabled(msg);
       }
     } finally {
       if (el.cancelExecBtn) el.cancelExecBtn.hidden = true;
@@ -730,7 +749,7 @@ async function bootstrap(): Promise<void> {
       backend === "speech-recognition"
         ? "Web Speech API + TTS"
         : backend === "media-recorder"
-          ? "Audio Capture -> Groq/Gemini + TTS"
+          ? "Mic Capture -> Groq/Gemini or Windows Offline + TTS"
           : "Unavailable (Text fallback active)";
   }
   populateModelSelect(prefs.selectedProvider);

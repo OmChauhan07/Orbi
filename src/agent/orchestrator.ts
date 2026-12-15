@@ -160,10 +160,30 @@ export class OrbiOrchestrator {
       };
     }
 
-    const [openTabs, desktopScan] = await Promise.all([
-      this.driver.listOrbiTabs(),
-      this.driver.scanDesktopApps(),
-    ]);
+    let openTabs: OrbiTabInfo[] = [];
+    let desktopScan: DesktopScanResult = {
+      visibleWindows: [],
+      runningAppIds: [],
+      installedAppIds: [],
+    };
+
+    try {
+      const contextPromise = Promise.all([
+        this.driver.listOrbiTabs().catch(() => [] as OrbiTabInfo[]),
+        this.driver.scanDesktopApps().catch(() => desktopScan),
+      ]);
+      const [tabsRes, scanRes] = await Promise.race([
+        contextPromise,
+        new Promise<[OrbiTabInfo[], DesktopScanResult]>((resolve) =>
+          setTimeout(() => resolve([[], desktopScan]), 2500),
+        ),
+      ]);
+      openTabs = tabsRes;
+      desktopScan = scanRes;
+    } catch {
+      // Context probing is best-effort; planning continues even if Chrome or desktop scan fails.
+    }
+
     const orbiOpenTabIds = openTabs.map((t) => t.tabId);
     const runningDesktopApps = desktopScan.runningAppIds;
 

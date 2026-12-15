@@ -110,6 +110,45 @@ export function summarizeExecutionForSpeech(report: ExecutionRunReport): string 
   }
 }
 
+/**
+ * Encodes mono Float32 PCM samples into a standard 16-bit PCM WAV byte buffer.
+ */
+export function encodePcm16Wav(samples: Float32Array, sampleRate: number): Uint8Array {
+  const numSamples = samples.length;
+  const dataSize = numSamples * 2;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+
+  writeAscii(view, 0, "RIFF");
+  view.setUint32(4, 36 + dataSize, true);
+  writeAscii(view, 8, "WAVE");
+  writeAscii(view, 12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeAscii(view, 36, "data");
+  view.setUint32(40, dataSize, true);
+
+  let offset = 44;
+  for (let i = 0; i < numSamples; i++) {
+    const sample = Math.max(-1, Math.min(1, samples[i] ?? 0));
+    view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+    offset += 2;
+  }
+
+  return new Uint8Array(buffer);
+}
+
+function writeAscii(view: DataView, offset: number, text: string): void {
+  for (let i = 0; i < text.length; i++) {
+    view.setUint8(offset + i, text.charCodeAt(i));
+  }
+}
+
 export interface SpeechSynthesisBackend {
   speak(text: string): Promise<void>;
   stop(): void;
@@ -162,8 +201,7 @@ export class VoiceSpeaker implements SpeechSynthesisBackend {
 
       utterance.onend = finish;
       utterance.onerror = finish;
-      // Guard against engines that omit onend
-      setTimeout(finish, Math.max(4000, Math.min(20000, clean.length * 90)));
+      setTimeout(finish, Math.max(3000, Math.min(12000, clean.length * 80)));
 
       this.synth!.speak(utterance);
     });
@@ -177,21 +215,26 @@ export type AudioTranscriberFn = (
 
 /**
  * Click-to-talk / Voice Mode speech input controller.
- * Uses Web Speech API when available, or falls back to MediaRecorder + Rust cloud transcription.
- * Never activates background or wake-word listening (FR-022, FR-023).
+ * On Windows Tauri WebView2, prefers MediaRecorder -> WAV -> Rust transcriber (Groq/Gemini/Windows offline)
+ * because WebView2's built-in SpeechRecognition throws `network` errors without Edge cloud keys.
  */
 export class VoiceController {
   private readonly ctor: SpeechRecognitionConstructor | null;
   private readonly transcriber: AudioTranscriberFn | null;
+  private readonly preferMediaRecorder: boolean;
+  private speechRecognitionBlocked = false;
   private recognition: SpeechRecognitionLike | null = null;
   private mediaRecorder: MediaRecorder | null = null;
   private mediaStream: MediaStream | null = null;
+  private monitorTimer: ReturnType<typeof setInterval> | null = null;
+  private audioCtx: AudioContext | null = null;
   private listening = false;
   private aborted = false;
 
   constructor(options?: {
     speechCtor?: SpeechRecognitionConstructor | null;
     transcriber?: AudioTranscriberFn | null;
+    preferMediaRecorder?: boolean;
   }) {
     if (options && "speechCtor" in options) {
       this.ctor = options.speechCtor ?? null;
@@ -204,11 +247,18 @@ export class VoiceController {
     } else {
       this.transcriber = defaultTauriTranscriber;
     }
+
+    this.preferMediaRecorder =
+      options?.preferMediaRecorder ?? (isTauriRuntime() && isMediaRecorderSupported());
   }
 
   getBackend(): VoiceInputBackend {
-    if (this.ctor) return "speech-recognition";
-    if (isMediaRecorderSupported() && this.transcriber) return "media-recorder";
+    const canMedia = isMediaRecorderSupported() && Boolean(this.transcriber);
+    if ((this.preferMediaRecorder || this.speechRecognitionBlocked) && canMedia) {
+      return "media-recorder";
+    }
+    if (this.ctor && !this.speechRecognitionBlocked) return "speech-recognition";
+    if (canMedia) return "media-recorder";
     return "unavailable";
   }
 
@@ -250,6 +300,7 @@ export class VoiceController {
     recognition.continuous = false;
     recognition.interimResults = true;
     recognition.lang = "en-US";
+    let fellBackToMedia = false;
 
     recognition.onresult = (event) => {
       let interim = "";
@@ -274,6 +325,17 @@ export class VoiceController {
     recognition.onerror = (event) => {
       this.listening = false;
       this.recognition = null;
+      if (
+        !this.aborted &&
+        (event.error === "network" || event.error === "service-not-allowed") &&
+        isMediaRecorderSupported() &&
+        this.transcriber
+      ) {
+        fellBackToMedia = true;
+        this.speechRecognitionBlocked = true;
+        void this.startMediaRecorderCapture(callbacks);
+        return;
+      }
       callbacks.onListeningChange(false);
       if (!this.aborted) {
         callbacks.onError(mapSpeechError(event.error));
@@ -281,6 +343,7 @@ export class VoiceController {
     };
 
     recognition.onend = () => {
+      if (fellBackToMedia) return;
       this.listening = false;
       this.recognition = null;
       callbacks.onListeningChange(false);
@@ -315,7 +378,13 @@ export class VoiceController {
       this.mediaRecorder = recorder;
       this.listening = true;
       callbacks.onListeningChange(true);
-      callbacks.onInterim("Recording audio... click Stop Mic when done.");
+      callbacks.onInterim("Listening... speak clearly (auto-stops on pause or click Stop Mic).");
+
+      this.startSilenceDetector(stream, () => {
+        if (this.mediaRecorder && this.mediaRecorder.state === "recording") {
+          this.mediaRecorder.stop();
+        }
+      });
 
       recorder.ondataavailable = (event) => {
         if (event.data.size > 0) {
@@ -335,17 +404,15 @@ export class VoiceController {
         callbacks.onTranscribingChange?.(true);
         try {
           const blob = new Blob(chunks, { type: mimeType });
-          const base64 = await blobToBase64(blob);
-          const result = await this.transcriber(base64, mimeType);
+          const payload = await convertBlobToWavOrRawBase64(blob, mimeType);
+          const result = await this.transcriber(payload.base64, payload.mimeType);
           if (result.text.trim()) {
             callbacks.onFinal(result.text.trim());
           } else {
             callbacks.onError("No speech detected in recording.");
           }
         } catch (err) {
-          callbacks.onError(
-            err instanceof Error ? err.message : "Audio transcription failed. Check your Groq/Gemini key.",
-          );
+          callbacks.onError(parseErrorMessage(err));
         } finally {
           callbacks.onTranscribingChange?.(false);
         }
@@ -356,11 +423,52 @@ export class VoiceController {
       this.cleanupMedia();
       this.listening = false;
       callbacks.onListeningChange(false);
-      callbacks.onError(
-        err instanceof Error
-          ? err.message
-          : "Microphone access denied. You can continue using text input.",
-      );
+      callbacks.onError(parseErrorMessage(err));
+    }
+  }
+
+  private startSilenceDetector(stream: MediaStream, onDone: () => void): void {
+    try {
+      const AudioCtx = window.AudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      this.audioCtx = ctx;
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 1024;
+      source.connect(analyser);
+
+      const data = new Uint8Array(analyser.fftSize);
+      const startedAt = Date.now();
+      let heardSpeechAt = 0;
+      let lastVoiceAt = 0;
+
+      this.monitorTimer = setInterval(() => {
+        const now = Date.now();
+        if (now - startedAt > 12_000) {
+          onDone();
+          return;
+        }
+
+        analyser.getByteTimeDomainData(data);
+        let sumSq = 0;
+        for (let i = 0; i < data.length; i++) {
+          const v = ((data[i] ?? 128) - 128) / 128;
+          sumSq += v * v;
+        }
+        const rms = Math.sqrt(sumSq / data.length);
+
+        if (rms > 0.025) {
+          if (heardSpeechAt === 0) heardSpeechAt = now;
+          lastVoiceAt = now;
+        } else if (heardSpeechAt > 0 && now - lastVoiceAt > 1400) {
+          onDone();
+        } else if (heardSpeechAt === 0 && now - startedAt > 6500) {
+          onDone();
+        }
+      }, 120);
+    } catch {
+      // If Web Audio analyser fails, manual Stop Mic remains active.
     }
   }
 
@@ -387,6 +495,14 @@ export class VoiceController {
   }
 
   private cleanupMedia(): void {
+    if (this.monitorTimer) {
+      clearInterval(this.monitorTimer);
+      this.monitorTimer = null;
+    }
+    if (this.audioCtx) {
+      void this.audioCtx.close().catch(() => {});
+      this.audioCtx = null;
+    }
     if (this.mediaStream) {
       for (const track of this.mediaStream.getTracks()) {
         track.stop();
@@ -397,18 +513,66 @@ export class VoiceController {
   }
 }
 
+async function convertBlobToWavOrRawBase64(
+  blob: Blob,
+  fallbackMime: string,
+): Promise<{ base64: string; mimeType: string }> {
+  try {
+    const AudioCtx = window.AudioContext;
+    if (AudioCtx) {
+      const arrayBuf = await blob.arrayBuffer();
+      const ctx = new AudioCtx();
+      try {
+        const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+        const targetRate = 16_000;
+        const offline = new OfflineAudioContext(
+          1,
+          Math.max(1, Math.ceil(decoded.duration * targetRate)),
+          targetRate,
+        );
+        const src = offline.createBufferSource();
+        src.buffer = decoded;
+        src.connect(offline.destination);
+        src.start(0);
+        const rendered = await offline.startRendering();
+        const wavBytes = encodePcm16Wav(rendered.getChannelData(0), targetRate);
+        return { base64: uint8ToBase64(wavBytes), mimeType: "audio/wav" };
+      } finally {
+        await ctx.close().catch(() => {});
+      }
+    }
+  } catch {
+    // Fall back to original recorded blob format.
+  }
+
+  return { base64: await blobToBase64(blob), mimeType: fallbackMime };
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
 async function defaultTauriTranscriber(
   audioBase64: string,
   mimeType: string,
 ): Promise<{ text: string; providerId: string }> {
-  if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
-    throw new Error("Desktop runtime required for cloud audio transcription.");
+  if (!isTauriRuntime()) {
+    throw new Error("Desktop runtime required for audio transcription.");
   }
   return invoke<{ text: string; providerId: string }>("transcribe_voice_audio", {
     audioBase64,
     mimeType,
     preferredProvider: null,
   });
+}
+
+function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
 function isMediaRecorderSupported(): boolean {
@@ -442,6 +606,17 @@ function resolveBrowserSpeechCtor(): SpeechRecognitionConstructor | null {
   return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
 }
 
+function parseErrorMessage(err: unknown): string {
+  const raw = err instanceof Error ? err.message : typeof err === "string" ? err : String(err);
+  try {
+    const parsed = JSON.parse(raw) as { message?: string };
+    if (parsed.message) return parsed.message;
+  } catch {
+    // plain string
+  }
+  return raw || "Voice capture failed. Use text input to continue.";
+}
+
 function mapSpeechError(code: string): string {
   switch (code) {
     case "not-allowed":
@@ -451,6 +626,8 @@ function mapSpeechError(code: string): string {
       return "No speech detected. Try again or type your request.";
     case "audio-capture":
       return "No microphone was detected on this device.";
+    case "network":
+      return "Browser speech service hit a network error. Configure a Groq/Gemini key or use desktop offline audio fallback.";
     default:
       return `Voice capture stopped (${code}). Use text input to continue.`;
   }
