@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:*"
+    />
+    <title>ORBI — Desktop Browser Agent</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="orbi-shell" class="orbi-shell" data-expanded="false" data-state="idle">
+      <div class="orb-dock">
+        <button
+          id="orb-button"
+          type="button"
+          class="orb-button"
+          aria-label="Open ORBI assistant panel. Drag to reposition orb."
+          aria-expanded="false"
+          aria-controls="assistant-panel"
+        >
+          <span class="orb-core" aria-hidden="true"></span>
+          <span class="orb-ring" aria-hidden="true"></span>
+          <span class="visually-hidden">ORBI</span>
+        </button>
+      </div>
+
+      <main id="assistant-panel" class="assistant-panel" aria-label="ORBI Assistant" hidden>
+        <header class="panel-header">
+          <div class="panel-title-group">
+            <h1 class="panel-title">ORBI</h1>
+            <span id="status-badge" class="status-badge">Idle</span>
+          </div>
+          <div class="panel-header-actions">
+            <button
+              id="drag-handle-btn"
+              type="button"
+              class="icon-button drag-handle"
+              aria-label="Reposition ORBI window. Drag or use arrow keys."
+            >
+              Move
+            </button>
+            <button
+              id="hide-tray-btn"
+              type="button"
+              class="icon-button"
+              aria-label="Hide ORBI to system tray"
+            >
+              Hide
+            </button>
+            <button
+              id="collapse-btn"
+              type="button"
+              class="icon-button"
+              aria-label="Collapse assistant panel to floating orb"
+            >
+              Orb
+            </button>
+            <button
+              id="quit-btn"
+              type="button"
+              class="icon-button danger-ghost"
+              aria-label="Quit ORBI"
+            >
+              Quit
+            </button>
+          </div>
+        </header>
+
+        <nav class="tab-bar" role="tablist" aria-label="ORBI views">
+          <button
+            id="tab-btn-assistant"
+            type="button"
+            role="tab"
+            class="tab-btn"
+            aria-selected="true"
+            aria-controls="tab-panel-assistant"
+          >
+            Assistant
+          </button>
+          <button
+            id="tab-btn-history"
+            type="button"
+            role="tab"
+            class="tab-btn"
+            aria-selected="false"
+            aria-controls="tab-panel-history"
+          >
+            History
+          </button>
+          <button
+            id="tab-btn-settings"
+            type="button"
+            role="tab"
+            class="tab-btn"
+            aria-selected="false"
+            aria-controls="tab-panel-settings"
+          >
+            Settings
+          </button>
+        </nav>
+
+        <!-- Assistant View -->
+        <section
+          id="tab-panel-assistant"
+          role="tabpanel"
+          aria-labelledby="tab-btn-assistant"
+          class="tab-panel"
+        >
+          <div class="active-context-bar">
+            <span id="active-provider-pill" class="context-pill">Provider: Mock</span>
+            <span id="chrome-pill" class="context-pill">Chrome: Checking...</span>
+          </div>
+
+          <form id="task-form" class="task-form">
+            <label for="task-input" class="field-label">
+              Describe your Chrome task (Enter to plan, Shift+Enter for new line)
+            </label>
+            <textarea
+              id="task-input"
+              name="task"
+              class="task-input"
+              rows="2"
+              maxlength="500"
+              placeholder="e.g., Open ChatGPT, Claude and Gemini in separate tabs"
+              required
+            ></textarea>
+            <div class="form-actions">
+              <button
+                id="voice-btn"
+                type="button"
+                class="secondary-button"
+                aria-pressed="false"
+              >
+                Mic (Push-to-Talk)
+              </button>
+              <button id="plan-btn" type="submit" class="primary-button">
+                Generate Plan
+              </button>
+            </div>
+          </form>
+
+          <div id="voice-banner" class="alert-banner info" hidden>
+            <span id="voice-banner-text">Microphone active — listening...</span>
+            <button id="voice-stop-btn" type="button" class="icon-button">Stop Mic</button>
+          </div>
+
+          <div id="error-banner" class="alert-banner error" role="alert" hidden></div>
+
+          <section id="clarification-card" class="card" hidden aria-label="Clarification needed">
+            <h2 class="section-heading">Clarification Needed</h2>
+            <p id="clarification-text" class="card-text"></p>
+          </section>
+
+          <section id="plan-review-card" class="card" hidden aria-label="Action plan review">
+            <div class="card-header-row">
+              <h2 class="section-heading">Proposed Plan (Approval Required)</h2>
+              <span id="plan-repaired-note" class="mini-badge" hidden>Auto-repaired</span>
+            </div>
+            <p id="plan-summary" class="card-text"></p>
+            <ol id="plan-actions-list" class="action-list"></ol>
+            <div class="card-actions">
+              <button id="discard-plan-btn" type="button" class="secondary-button">
+                Discard
+              </button>
+              <button id="approve-plan-btn" type="button" class="primary-button">
+                Approve &amp; Execute
+              </button>
+              <button id="cancel-exec-btn" type="button" class="danger-button" hidden>
+                Cancel Execution
+              </button>
+            </div>
+          </section>
+
+          <section id="session-tabs-card" class="card" aria-label="ORBI-tracked Chrome tabs">
+            <div class="card-header-row">
+              <h2 class="section-heading">ORBI Session Tabs</h2>
+              <button id="refresh-tabs-btn" type="button" class="icon-button">Refresh</button>
+            </div>
+            <p id="no-tabs-note" class="muted-text">No ORBI-created Chrome tabs active in this session.</p>
+            <ul id="session-tabs-list" class="session-tabs-list"></ul>
+          </section>
+        </section>
+
+        <!-- History View -->
+        <section
+          id="tab-panel-history"
+          role="tabpanel"
+          aria-labelledby="tab-btn-history"
+          class="tab-panel"
+          hidden
+        >
+          <div class="card-header-row">
+            <h2 class="section-heading">Execution History</h2>
+            <button id="clear-history-btn" type="button" class="secondary-button">
+              Clear History
+            </button>
+          </div>
+          <p id="no-history-note" class="muted-text">No execution runs recorded yet.</p>
+          <ul id="history-list" class="history-list"></ul>
+        </section>
+
+        <!-- Settings View -->
+        <section
+          id="tab-panel-settings"
+          role="tabpanel"
+          aria-labelledby="tab-btn-settings"
+          class="tab-panel"
+          hidden
+        >
+          <section class="card" aria-label="Model provider selection">
+            <h2 class="section-heading">Model Provider (BYOM)</h2>
+            <div class="field-group">
+              <label for="provider-select" class="field-label">Active Provider</label>
+              <select id="provider-select" name="provider" class="select-input">
+                <option value="mock">Mock Provider (Offline Testing)</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="groq">Groq</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="model-select" class="field-label">Model</label>
+              <select id="model-select" name="model" class="select-input"></select>
+            </div>
+
+            <div id="credential-section" class="credential-box" hidden>
+              <div class="status-row">
+                <span>Credential status</span>
+                <strong id="cred-status-text">Checking...</strong>
+              </div>
+              <form id="credential-form" class="credential-form">
+                <label for="api-key-input" class="field-label">
+                  API Key (stored in Windows Credential Manager; or use .env)
+                </label>
+                <div class="password-row">
+                  <input
+                    id="api-key-input"
+                    name="apiKey"
+                    type="password"
+                    class="text-input"
+                    autocomplete="off"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    spellcheck="false"
+                    placeholder="Paste provider API key locally"
+                  />
+                  <button
+                    id="toggle-key-visibility-btn"
+                    type="button"
+                    class="icon-button"
+                    aria-pressed="false"
+                    aria-label="Show API key"
+                  >
+                    Show
+                  </button>
+                </div>
+                <div class="card-actions">
+                  <button id="save-key-btn" type="submit" class="primary-button">Save Key</button>
+                  <button id="remove-key-btn" type="button" class="secondary-button">Remove Key</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="card-actions">
+              <button id="test-connection-btn" type="button" class="secondary-button">
+                Test Connection
+              </button>
+            </div>
+            <p id="connection-result" class="muted-text" aria-live="polite"></p>
+          </section>
+
+          <section class="card" aria-label="Browser driver status">
+            <h2 class="section-heading">Google Chrome Driver (CDP)</h2>
+            <dl class="status-list">
+              <div class="status-row">
+                <dt>Runtime</dt>
+                <dd id="runtime-mode">Checking...</dd>
+              </div>
+              <div class="status-row">
+                <dt>Chrome</dt>
+                <dd id="chrome-status">Checking...</dd>
+              </div>
+              <div class="status-row">
+                <dt>Orb Position</dt>
+                <dd id="orb-coords">—</dd>
+              </div>
+            </dl>
+            <div class="card-actions">
+              <button id="launch-chrome-btn" type="button" class="secondary-button">
+                Launch / Verify Chrome
+              </button>
+            </div>
+          </section>
+        </section>
+
+        <footer class="panel-footer">
+          <span class="footer-note">V1 Allowlist: open_tab · search_web · close_ORBI_tab (max 5 actions)</span>
+        </footer>
+      </main>
+
+      <!-- First-use Voice Consent Modal -->
+      <dialog id="voice-consent-dialog" class="modal-dialog" aria-labelledby="voice-consent-title">
+        <h1 id="voice-consent-title" class="modal-title">Enable Click-to-Talk Voice Input?</h1>
+        <p class="card-text">
+          ORBI never listens in the background. When you click the Mic button, audio is processed
+          by your runtime's speech recognition engine only while the mic indicator is active.
+        </p>
+        <form method="dialog" class="card-actions">
+          <button value="cancel" class="secondary-button" autofocus>Cancel</button>
+          <button value="accept" class="primary-button">Enable Click-to-Talk</button>
+        </form>
+      </dialog>
+
+      <div id="live-announcer" class="visually-hidden" aria-live="polite"></div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,216 @@
+import { describe, expect, it } from "vitest";
+import { MockBrowserDriver } from "../../src/actions/mock-driver";
+import { OrbiOrchestrator } from "../../src/agent/orchestrator";
+import { MockProvider, ProviderError } from "../../src/providers/mock-provider";
+
+describe("OrbiOrchestrator integration (Stories A, C, D, E, F & safety)", () => {
+  it("plans, executes, and verifies opening Claude (Story A)", async () => {
+    const driver = new MockBrowserDriver();
+    const provider = new MockProvider();
+    const orchestrator = new OrbiOrchestrator(driver);
+
+    const planned = await orchestrator.createPlan(provider, "Open Claude");
+    expect(planned.kind).toBe("plan");
+    if (planned.kind !== "plan") return;
+
+    expect(planned.plan.actions).toHaveLength(1);
+    expect(planned.plan.actions[0]?.tool).toBe("open_tab");
+
+    // Nothing should have executed before explicit approval
+    expect(await driver.listOrbiTabs()).toHaveLength(0);
+
+    const run = await orchestrator.executeApprovedPlan(planned.plan, {
+      userRequest: "Open Claude",
+      providerId: provider.id,
+      model: provider.model,
+    });
+    expect(run.outcome).toBe("completed");
+    expect(run.steps[0]?.status).toBe("completed");
+
+    const tabs = await driver.listOrbiTabs();
+    expect(tabs).toHaveLength(1);
+    expect(tabs[0]?.url).toBe("https://claude.ai/");
+  });
+
+  it("opens multiple tabs and reports partial failure truthfully (Story C)", async () => {
+    const driver = new MockBrowserDriver({ failOnUrls: ["gemini.google.com"] });
+    const provider = new MockProvider();
+    const orchestrator = new OrbiOrchestrator(driver);
+
+    const planned = await orchestrator.createPlan(
+      provider,
+      "Open ChatGPT, Claude and Gemini in separate tabs",
+    );
+    expect(planned.kind).toBe("plan");
+    if (planned.kind !== "plan") return;
+
+    expect(planned.plan.actions).toHaveLength(3);
+
+    const run = await orchestrator.executeApprovedPlan(planned.plan, {
+      userRequest: "Open ChatGPT, Claude and Gemini in separate tabs",
+      providerId: provider.id,
+      model: provider.model,
+    });
+
+    expect(run.outcome).toBe("partial_failure");
+    expect(run.steps.filter((s) => s.status === "completed")).toHaveLength(2);
+    expect(run.steps.filter((s) => s.status === "failed")).toHaveLength(1);
+  });
+
+  it("builds Google search URL safely for search_web (Story D)", async () => {
+    const driver = new MockBrowserDriver();
+    const provider = new MockProvider();
+    const orchestrator = new OrbiOrchestrator(driver);
+
+    const planned = await orchestrator.createPlan(
+      provider,
+      "Search Google for FastAPI dependency injection",
+    );
+    expect(planned.kind).toBe("plan");
+    if (planned.kind !== "plan") return;
+
+    const run = await orchestrator.executeApprovedPlan(planned.plan, {
+      userRequest: "Search Google for FastAPI dependency injection",
+      providerId: provider.id,
+      model: provider.model,
+    });
+
+    expect(run.outcome).toBe("completed");
+    expect(run.steps[0]?.resolvedUrl).toBe(
+      "https://www.google.com/search?q=FastAPI+dependency+injection",
+    );
+  });
+
+  it("closes only ORBI-owned tabs and rejects user-closed or unowned tabs", async () => {
+    const driver = new MockBrowserDriver();
+    const provider = new MockProvider();
+    const orchestrator = new OrbiOrchestrator(driver);
+
+    const openPlan = await orchestrator.createPlan(provider, "Open Claude");
+    expect(openPlan.kind).toBe("plan");
+    if (openPlan.kind !== "plan") return;
+
+    await orchestrator.executeApprovedPlan(openPlan.plan, {
+      userRequest: "Open Claude",
+      providerId: provider.id,
+      model: provider.model,
+    });
+
+    const openTabs = await driver.listOrbiTabs();
+    expect(openTabs).toHaveLength(1);
+    const createdId = openTabs[0]!.tabId;
+
+    const closePlan = await orchestrator.createPlan(
+      provider,
+      "Close the tab ORBI opened most recently",
+    );
+    expect(closePlan.kind).toBe("plan");
+    if (closePlan.kind !== "plan") return;
+
+    const closeRun = await orchestrator.executeApprovedPlan(closePlan.plan, {
+      userRequest: "Close the tab ORBI opened most recently",
+      providerId: provider.id,
+      model: provider.model,
+    });
+    expect(closeRun.outcome).toBe("completed");
+    expect(await driver.listOrbiTabs()).toHaveLength(0);
+
+    // Attempting to close an unowned/non-existent tab fails safely
+    const invalidClose = await orchestrator.executeApprovedPlan(
+      {
+        summary: "Close unowned tab",
+        needsClarification: false,
+        actions: [
+          {
+            id: "act-1",
+            tool: "close_ORBI_tab",
+            args: { tabId: createdId },
+            reason: "Should fail because tab is no longer active",
+          },
+        ],
+      },
+      { userRequest: "close", providerId: "mock", model: "mock" },
+    );
+    expect(invalidClose.outcome).toBe("failed");
+  });
+
+  it("stops immediately on provider rate-limit or auth error (Story E)", async () => {
+    const driver = new MockBrowserDriver();
+    const provider = new MockProvider({
+      simulateError: new ProviderError("RATE_LIMITED", "Quota exceeded", false),
+    });
+    const orchestrator = new OrbiOrchestrator(driver);
+
+    const planned = await orchestrator.createPlan(provider, "Open Claude");
+    expect(planned.kind).toBe("error");
+    if (planned.kind === "error") {
+      expect(planned.code).toBe("RATE_LIMITED");
+    }
+  });
+
+  it("performs at most one repair attempt on malformed output (Story F)", async () => {
+    const driver = new MockBrowserDriver();
+    const orchestrator = new OrbiOrchestrator(driver);
+
+    const repairable = new MockProvider({ simulateMalformedOnce: true });
+    const repairedResult = await orchestrator.createPlan(repairable, "Open Claude");
+    expect(repairedResult.kind).toBe("plan");
+    if (repairedResult.kind === "plan") {
+      expect(repairedResult.repaired).toBe(true);
+    }
+
+    const alwaysBroken = new MockProvider({ simulateAlwaysMalformed: true });
+    const failedResult = await orchestrator.createPlan(alwaysBroken, "Open Claude");
+    expect(failedResult.kind).toBe("error");
+    if (failedResult.kind === "error") {
+      expect(failedResult.code).toBe("MALFORMED_OUTPUT");
+    }
+  });
+
+  it("cancels remaining actions mid-execution cleanly", async () => {
+    const driver = new MockBrowserDriver({ delayMs: 40 });
+    const provider = new MockProvider();
+    const orchestrator = new OrbiOrchestrator(driver);
+
+    const planned = await orchestrator.createPlan(
+      provider,
+      "Open ChatGPT, Claude and Gemini in separate tabs",
+    );
+    expect(planned.kind).toBe("plan");
+    if (planned.kind !== "plan") return;
+
+    const runPromise = orchestrator.executeApprovedPlan(
+      planned.plan,
+      { userRequest: "Open 3 sites", providerId: "mock", model: "mock" },
+      {
+        onStepUpdate: (_steps, idx) => {
+          if (idx === 0) {
+            orchestrator.cancelExecution();
+          }
+        },
+      },
+    );
+
+    const report = await runPromise;
+    expect(report.outcome).toBe("cancelled");
+    expect(report.steps.some((s) => s.status === "cancelled")).toBe(true);
+  });
+
+  it("enforces per-action timeout", async () => {
+    const driver = new MockBrowserDriver({ delayMs: 200 });
+    const provider = new MockProvider();
+    const orchestrator = new OrbiOrchestrator(driver);
+
+    const planned = await orchestrator.createPlan(provider, "Open Claude");
+    expect(planned.kind).toBe("plan");
+    if (planned.kind !== "plan") return;
+
+    const report = await orchestrator.executeApprovedPlan(
+      planned.plan,
+      { userRequest: "Open Claude", providerId: "mock", model: "mock" },
+      { actionTimeoutMs: 20 },
+    );
+    expect(report.outcome).toBe("failed");
+    expect(report.steps[0]?.detail).toContain("timed out");
+  });
+});
