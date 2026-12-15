@@ -118,6 +118,83 @@ pub async fn generate_plan(
     extract_gemini_plan_json(&body)
 }
 
+pub async fn transcribe_audio(
+    api_key: &str,
+    audio_base64: &str,
+    mime_type: &str,
+) -> Result<String, ProviderCommandError> {
+    let url = format!("{GEMINI_API_BASE}/models/gemini-2.5-flash:generateContent");
+    let client = build_cloud_http_client()?;
+    let payload = json!({
+        "contents": [{
+            "role": "user",
+            "parts": [
+                {
+                    "text": "Transcribe the spoken user command accurately into plain text. Return only the transcription with no commentary."
+                },
+                {
+                    "inlineData": {
+                        "mimeType": mime_type,
+                        "data": audio_base64
+                    }
+                }
+            ]
+        }],
+        "generationConfig": {
+            "temperature": 0.0
+        }
+    });
+
+    let resp = client
+        .post(&url)
+        .header("x-goog-api-key", api_key)
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| {
+            ProviderCommandError::new(
+                "NETWORK_ERROR",
+                format!("Failed to reach Gemini audio transcription: {e}"),
+                true,
+            )
+        })?;
+
+    let status = resp.status().as_u16();
+    if !resp.status().is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        let snippet: String = text.chars().take(240).collect();
+        return Err(map_http_status_error("Gemini", status, &snippet));
+    }
+
+    let body: Value = resp.json().await.map_err(|e| {
+        ProviderCommandError::new(
+            "MALFORMED_OUTPUT",
+            format!("Invalid JSON envelope from Gemini transcription: {e}"),
+            false,
+        )
+    })?;
+
+    let text = body
+        .get("candidates")
+        .and_then(|c| c.get(0))
+        .and_then(|c| c.get("content"))
+        .and_then(|c| c.get("parts"))
+        .and_then(|p| p.get(0))
+        .and_then(|p| p.get("text"))
+        .and_then(|t| t.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            ProviderCommandError::new(
+                "MALFORMED_OUTPUT",
+                "Gemini transcription returned empty text.",
+                false,
+            )
+        })?;
+
+    Ok(text.to_string())
+}
+
 pub async fn test_connection(api_key: &str, model: &str) -> ProviderConnectionResult {
     let clean_model = match sanitize_model_name(model) {
         Ok(m) => m,

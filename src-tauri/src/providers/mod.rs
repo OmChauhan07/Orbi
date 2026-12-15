@@ -53,6 +53,29 @@ impl ProviderCommandError {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceTranscriptionResult {
+    pub text: String,
+    pub provider_id: String,
+}
+
+pub fn validate_audio_mime(raw: &str) -> Result<&'static str, ProviderCommandError> {
+    let base = raw.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    match base.as_str() {
+        "audio/webm" => Ok("audio/webm"),
+        "audio/ogg" => Ok("audio/ogg"),
+        "audio/wav" | "audio/wave" | "audio/x-wav" => Ok("audio/wav"),
+        "audio/mp4" | "audio/m4a" => Ok("audio/mp4"),
+        "audio/mpeg" | "audio/mp3" => Ok("audio/mpeg"),
+        _ => Err(ProviderCommandError::new(
+            "UNKNOWN",
+            format!("Unsupported audio MIME type '{raw}'."),
+            false,
+        )),
+    }
+}
+
 pub fn build_user_prompt(req: &GeneratePlanRequest) -> String {
     let mut parts = vec![
         format!("User request: {}", req.user_request.trim()),
@@ -179,5 +202,12 @@ mod tests {
         let server = map_http_status_error("Gemini", 503, "unavailable");
         assert_eq!(server.code, "NETWORK_ERROR");
         assert!(server.retryable);
+    }
+
+    #[test]
+    fn validates_allowed_audio_mime_types() {
+        assert_eq!(validate_audio_mime("audio/webm;codecs=opus").unwrap(), "audio/webm");
+        assert_eq!(validate_audio_mime("audio/wav").unwrap(), "audio/wav");
+        assert!(validate_audio_mime("application/javascript").is_err());
     }
 }

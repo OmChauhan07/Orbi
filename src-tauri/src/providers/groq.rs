@@ -86,11 +86,99 @@ pub async fn generate_plan_openai_compatible(
     extract_openai_compatible_json(&body)
 }
 
+use base64::Engine;
+use reqwest::multipart::{Form, Part};
+
 pub async fn generate_plan(
     api_key: &str,
     req: &GeneratePlanRequest,
 ) -> Result<Value, ProviderCommandError> {
     generate_plan_openai_compatible(GROQ_OPENAI_BASE, "Groq", api_key, req).await
+}
+
+pub fn audio_extension_for_mime(mime_type: &str) -> &'static str {
+    match mime_type {
+        "audio/ogg" => "ogg",
+        "audio/wav" => "wav",
+        "audio/mp4" => "m4a",
+        "audio/mpeg" => "mp3",
+        _ => "webm",
+    }
+}
+
+pub async fn transcribe_audio(
+    api_key: &str,
+    audio_base64: &str,
+    mime_type: &str,
+) -> Result<String, ProviderCommandError> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(audio_base64.trim())
+        .map_err(|e| {
+            ProviderCommandError::new(
+                "UNKNOWN",
+                format!("Invalid base64 audio payload: {e}"),
+                false,
+            )
+        })?;
+
+    let ext = audio_extension_for_mime(mime_type);
+    let file_part = Part::bytes(bytes)
+        .file_name(format!("voice.{ext}"))
+        .mime_str(mime_type)
+        .map_err(|e| {
+            ProviderCommandError::new("UNKNOWN", format!("Invalid audio MIME header: {e}"), false)
+        })?;
+
+    let form = Form::new()
+        .part("file", file_part)
+        .text("model", "whisper-large-v3-turbo")
+        .text("response_format", "json");
+
+    let client = build_cloud_http_client()?;
+    let url = format!("{GROQ_OPENAI_BASE}/audio/transcriptions");
+    let resp = client
+        .post(&url)
+        .bearer_auth(api_key)
+        .multipart(form)
+        .send()
+        .await
+        .map_err(|e| {
+            ProviderCommandError::new(
+                "NETWORK_ERROR",
+                format!("Failed to reach Groq Whisper API: {e}"),
+                true,
+            )
+        })?;
+
+    let status = resp.status().as_u16();
+    if !resp.status().is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        let snippet: String = text.chars().take(240).collect();
+        return Err(map_http_status_error("Groq", status, &snippet));
+    }
+
+    let body: Value = resp.json().await.map_err(|e| {
+        ProviderCommandError::new(
+            "MALFORMED_OUTPUT",
+            format!("Invalid JSON response from Groq Whisper: {e}"),
+            false,
+        )
+    })?;
+
+    let text = body
+        .get("text")
+        .and_then(|t| t.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            ProviderCommandError::new(
+                "MALFORMED_OUTPUT",
+                "Groq Whisper returned an empty transcription.",
+                false,
+            )
+        })?;
+
+    Ok(text.to_string())
 }
 
 pub async fn test_connection(api_key: &str, model: &str) -> ProviderConnectionResult {

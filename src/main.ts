@@ -29,7 +29,13 @@ import {
 } from "./providers/tauri-provider";
 import type { LLMProvider, ProviderId } from "./providers/types";
 import { OrbiLocalStore } from "./storage/local-store";
-import { VoiceController } from "./voice/voice-controller";
+import {
+  VoiceController,
+  VoiceSpeaker,
+  parseVoiceDecision,
+  summarizeExecutionForSpeech,
+  summarizePlanForSpeech,
+} from "./voice/voice-controller";
 
 function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -115,6 +121,7 @@ async function bootstrap(): Promise<void> {
   const orchestrator = new OrbiOrchestrator(driver);
   const store = new OrbiLocalStore();
   const voice = new VoiceController();
+  const speaker = new VoiceSpeaker();
 
   let prefs = store.loadPreferences();
   let pendingPlan: {
@@ -123,6 +130,9 @@ async function bootstrap(): Promise<void> {
     repaired: boolean;
   } | null = null;
   let expanded = false;
+  let voiceModeActive = false;
+  let voicePhase: "idle" | "listening_task" | "listening_confirm" = "idle";
+  let pendingConsentAction: "mic" | "voice_mode" = "mic";
 
   const el = {
     shell: document.getElementById("orbi-shell"),
@@ -143,10 +153,12 @@ async function bootstrap(): Promise<void> {
     taskForm: document.getElementById("task-form") as HTMLFormElement | null,
     taskInput: document.getElementById("task-input") as HTMLTextAreaElement | null,
     planBtn: document.getElementById("plan-btn") as HTMLButtonElement | null,
+    voiceModeBtn: document.getElementById("voice-mode-btn") as HTMLButtonElement | null,
     voiceBtn: document.getElementById("voice-btn") as HTMLButtonElement | null,
     voiceBanner: document.getElementById("voice-banner"),
     voiceBannerText: document.getElementById("voice-banner-text"),
     voiceStopBtn: document.getElementById("voice-stop-btn") as HTMLButtonElement | null,
+    voiceModeExitBtn: document.getElementById("voice-mode-exit-btn") as HTMLButtonElement | null,
     errorBanner: document.getElementById("error-banner"),
     clarificationCard: document.getElementById("clarification-card"),
     clarificationText: document.getElementById("clarification-text"),
@@ -177,6 +189,10 @@ async function bootstrap(): Promise<void> {
     chromeStatus: document.getElementById("chrome-status"),
     orbCoords: document.getElementById("orb-coords"),
     launchChromeBtn: document.getElementById("launch-chrome-btn") as HTMLButtonElement | null,
+    voiceBackendStatus: document.getElementById("voice-backend-status"),
+    speakResponsesToggle: document.getElementById("speak-responses-toggle") as HTMLInputElement | null,
+    voiceAutoConfirmToggle: document.getElementById("voice-autoconfirm-toggle") as HTMLInputElement | null,
+    testVoiceBtn: document.getElementById("test-voice-btn") as HTMLButtonElement | null,
     voiceConsentDialog: document.getElementById("voice-consent-dialog") as HTMLDialogElement | null,
   };
 
@@ -206,6 +222,36 @@ async function bootstrap(): Promise<void> {
     }
     el.errorBanner.textContent = msg;
     el.errorBanner.hidden = false;
+  };
+
+  const updateVoiceModeUI = () => {
+    if (el.voiceModeBtn) {
+      el.voiceModeBtn.setAttribute("aria-pressed", String(voiceModeActive));
+      el.voiceModeBtn.textContent = voiceModeActive ? "Voice Mode: On" : "Voice Mode: Off";
+    }
+    if (el.voiceModeExitBtn) {
+      el.voiceModeExitBtn.hidden = !voiceModeActive;
+    }
+  };
+
+  const speakIfEnabled = async (text: string) => {
+    if ((voiceModeActive || prefs.speakResponses) && speaker.isSupported()) {
+      await speaker.speak(text);
+    }
+  };
+
+  const exitVoiceMode = (silent = false) => {
+    voiceModeActive = false;
+    voicePhase = "idle";
+    voice.abort();
+    speaker.stop();
+    updateVoiceModeUI();
+    if (el.voiceBanner) el.voiceBanner.hidden = true;
+    if (el.voiceBtn) el.voiceBtn.setAttribute("aria-pressed", "false");
+    if (!silent) {
+      setOrbState(pendingPlan ? "awaiting_approval" : "idle");
+      announce("Voice Mode turned off.");
+    }
   };
 
   const createActiveProvider = (): LLMProvider => {
@@ -365,7 +411,12 @@ async function bootstrap(): Promise<void> {
       reqEl.textContent = run.userRequest;
       const badge = document.createElement("span");
       badge.className = "step-pill";
-      badge.dataset.status = run.outcome === "completed" ? "completed" : run.outcome === "cancelled" ? "cancelled" : "failed";
+      badge.dataset.status =
+        run.outcome === "completed"
+          ? "completed"
+          : run.outcome === "cancelled"
+            ? "cancelled"
+            : "failed";
       badge.textContent = run.outcome;
       top.append(reqEl, badge);
 
@@ -434,6 +485,9 @@ async function bootstrap(): Promise<void> {
     el.shell?.setAttribute("data-expanded", String(expanded));
     el.orbButton?.setAttribute("aria-expanded", String(expanded));
     if (el.panel) el.panel.hidden = !expanded;
+    if (!expanded && voiceModeActive) {
+      exitVoiceMode(true);
+    }
     await bridge.setExpandedWindow(expanded);
     if (expanded) {
       el.taskInput?.focus();
@@ -447,11 +501,213 @@ async function bootstrap(): Promise<void> {
 
   const selectTab = (tabId: string) => {
     for (const btn of el.tabBtns) {
-      const selected = btn.id === tabId;
-      btn.setAttribute("aria-selected", String(selected));
+      btn.setAttribute("aria-selected", String(btn.id === tabId));
     }
     for (const panel of el.tabPanels) {
       panel.hidden = panel.getAttribute("aria-labelledby") !== tabId;
+    }
+  };
+
+  const startVoiceListening = (phase: "listening_task" | "listening_confirm") => {
+    voicePhase = phase;
+    showError(null);
+    speaker.stop();
+
+    const promptText =
+      phase === "listening_confirm"
+        ? 'Listening for "Approve" or "Cancel"...'
+        : "Microphone active — speak your command...";
+    if (el.voiceBannerText) el.voiceBannerText.textContent = promptText;
+
+    voice.startClickToTalk({
+      onInterim: (text) => {
+        if (el.voiceBannerText) {
+          el.voiceBannerText.textContent =
+            phase === "listening_confirm" ? `Confirming: "${text}"` : `Listening: "${text}"`;
+        }
+      },
+      onTranscribingChange: (transcribing) => {
+        if (transcribing && el.voiceBanner) {
+          el.voiceBanner.hidden = false;
+          if (el.voiceBannerText) el.voiceBannerText.textContent = "Transcribing audio...";
+        }
+      },
+      onFinal: async (text) => {
+        if (phase === "listening_confirm") {
+          const decision = parseVoiceDecision(text);
+          if (decision === "approve") {
+            await runExecution();
+          } else if (decision === "cancel") {
+            clearPlanCards();
+            setOrbState("idle");
+            announce("Plan discarded.");
+            await speakIfEnabled("Plan discarded.");
+            exitVoiceMode(true);
+          } else {
+            await speakIfEnabled(
+              "I did not hear Approve or Cancel. Click Approve to run, or Cancel to discard.",
+            );
+          }
+          return;
+        }
+
+        if (el.taskInput) {
+          el.taskInput.value = text;
+        }
+        announce(`Captured voice command: ${text}`);
+        if (voiceModeActive) {
+          await runPlanning(text, true);
+        } else {
+          el.taskInput?.focus();
+        }
+      },
+      onError: (message) => {
+        showError(message);
+        setOrbState("idle");
+        if (voiceModeActive) {
+          void speakIfEnabled(message);
+        }
+      },
+      onListeningChange: (listening) => {
+        if (el.voiceBanner) el.voiceBanner.hidden = !listening;
+        if (el.voiceBtn) el.voiceBtn.setAttribute("aria-pressed", String(listening));
+        if (listening) {
+          setOrbState("listening");
+        } else if (voicePhase === phase) {
+          voicePhase = "idle";
+          setOrbState(pendingPlan ? "awaiting_approval" : "idle");
+        }
+      },
+    });
+  };
+
+  const runPlanning = async (userRequest: string, fromVoiceMode = false): Promise<void> => {
+    if (orchestrator.isExecuting()) return;
+    const trimmed = userRequest.trim();
+    if (!trimmed) return;
+
+    showError(null);
+    clearPlanCards();
+    setOrbState("planning");
+    if (el.planBtn) el.planBtn.disabled = true;
+
+    try {
+      const provider = createActiveProvider();
+      const result = await orchestrator.createPlan(provider, trimmed);
+
+      if (result.kind === "error") {
+        setOrbState("error");
+        showError(result.message);
+        announce(result.message);
+        if (fromVoiceMode || prefs.speakResponses) {
+          await speakIfEnabled(result.message);
+        }
+        return;
+      }
+
+      if (result.kind === "clarification") {
+        setOrbState("idle");
+        const q = result.plan.clarificationQuestion ?? result.plan.summary;
+        if (el.clarificationCard && el.clarificationText) {
+          el.clarificationText.textContent = q;
+          el.clarificationCard.hidden = false;
+        }
+        announce("Clarification needed before planning.");
+        if (fromVoiceMode || prefs.speakResponses) {
+          await speakIfEnabled(q);
+          if (voiceModeActive) {
+            startVoiceListening("listening_task");
+          }
+        }
+        return;
+      }
+
+      pendingPlan = {
+        plan: result.plan,
+        userRequest: trimmed,
+        repaired: result.repaired,
+      };
+      setOrbState("awaiting_approval");
+      if (el.planSummary) el.planSummary.textContent = result.plan.summary;
+      if (el.planRepairedNote) el.planRepairedNote.hidden = !result.repaired;
+      renderPlanSteps(result.plan.actions, false);
+      if (el.planReviewCard) el.planReviewCard.hidden = false;
+      if (el.approvePlanBtn) el.approvePlanBtn.hidden = false;
+      if (el.discardPlanBtn) {
+        el.discardPlanBtn.hidden = false;
+        el.discardPlanBtn.textContent = "Discard";
+      }
+      if (el.cancelExecBtn) el.cancelExecBtn.hidden = true;
+      announce("Action plan ready for review. Approve to execute.");
+
+      if (fromVoiceMode || prefs.speakResponses) {
+        await speakIfEnabled(summarizePlanForSpeech(result.plan));
+        if (voiceModeActive && prefs.voiceAutoConfirm) {
+          startVoiceListening("listening_confirm");
+        }
+      }
+    } finally {
+      if (el.planBtn) el.planBtn.disabled = false;
+    }
+  };
+
+  const runExecution = async (): Promise<void> => {
+    if (!pendingPlan || orchestrator.isExecuting()) return;
+    const { plan, userRequest } = pendingPlan;
+    const provider = createActiveProvider();
+
+    showError(null);
+    setOrbState("executing");
+    if (el.approvePlanBtn) el.approvePlanBtn.hidden = true;
+    if (el.discardPlanBtn) el.discardPlanBtn.hidden = true;
+    if (el.cancelExecBtn) el.cancelExecBtn.hidden = false;
+
+    try {
+      const report: ExecutionRunReport = await orchestrator.executeApprovedPlan(
+        plan,
+        { userRequest, providerId: provider.id, model: provider.model },
+        {
+          onStepUpdate: (steps) => {
+            renderPlanSteps(steps, true);
+          },
+        },
+      );
+
+      renderPlanSteps(report.steps, true);
+      store.appendHistory(report);
+      renderHistory();
+      await Promise.all([renderSessionTabs(), refreshChromeStatus(), refreshDesktopScan()]);
+
+      if (report.outcome === "completed") {
+        setOrbState("idle");
+        announce("All approved actions completed and verified.");
+      } else if (report.outcome === "cancelled") {
+        setOrbState("idle");
+        showError("Execution cancelled by user.");
+      } else {
+        setOrbState("error");
+        showError("One or more actions failed. Check step details above.");
+      }
+
+      if (voiceModeActive || prefs.speakResponses) {
+        await speakIfEnabled(summarizeExecutionForSpeech(report));
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Execution failed.";
+      setOrbState("error");
+      showError(msg);
+      if (voiceModeActive || prefs.speakResponses) {
+        await speakIfEnabled(msg);
+      }
+    } finally {
+      if (el.cancelExecBtn) el.cancelExecBtn.hidden = true;
+      if (el.discardPlanBtn) {
+        el.discardPlanBtn.hidden = false;
+        el.discardPlanBtn.textContent = "Close Result";
+      }
+      if (voiceModeActive) {
+        exitVoiceMode(true);
+      }
     }
   };
 
@@ -462,12 +718,35 @@ async function bootstrap(): Promise<void> {
   if (el.providerSelect) {
     el.providerSelect.value = prefs.selectedProvider;
   }
+  if (el.speakResponsesToggle) {
+    el.speakResponsesToggle.checked = prefs.speakResponses;
+  }
+  if (el.voiceAutoConfirmToggle) {
+    el.voiceAutoConfirmToggle.checked = prefs.voiceAutoConfirm;
+  }
+  if (el.voiceBackendStatus) {
+    const backend = voice.getBackend();
+    el.voiceBackendStatus.textContent =
+      backend === "speech-recognition"
+        ? "Web Speech API + TTS"
+        : backend === "media-recorder"
+          ? "Audio Capture -> Groq/Gemini + TTS"
+          : "Unavailable (Text fallback active)";
+  }
   populateModelSelect(prefs.selectedProvider);
   renderProviderPills();
   renderHistory();
-  if (!voice.isSupported() && el.voiceBtn) {
-    el.voiceBtn.disabled = true;
-    el.voiceBtn.textContent = "Mic Unavailable";
+  updateVoiceModeUI();
+
+  if (!voice.isSupported()) {
+    if (el.voiceBtn) {
+      el.voiceBtn.disabled = true;
+      el.voiceBtn.textContent = "Mic Unavailable";
+    }
+    if (el.voiceModeBtn) {
+      el.voiceModeBtn.disabled = true;
+      el.voiceModeBtn.textContent = "Voice Unavailable";
+    }
   }
 
   try {
@@ -493,7 +772,6 @@ async function bootstrap(): Promise<void> {
     });
   }
 
-  // Tab bar navigation
   for (const btn of el.tabBtns) {
     btn.addEventListener("click", () => {
       selectTab(btn.id);
@@ -572,19 +850,28 @@ async function bootstrap(): Promise<void> {
   });
 
   el.collapseBtn?.addEventListener("click", () => void setExpanded(false));
-  el.hideTrayBtn?.addEventListener("click", () => void bridge.hideToTray());
-  el.quitBtn?.addEventListener("click", () => void bridge.quitApp());
+  el.hideTrayBtn?.addEventListener("click", () => {
+    exitVoiceMode(true);
+    void bridge.hideToTray();
+  });
+  el.quitBtn?.addEventListener("click", () => {
+    exitVoiceMode(true);
+    void bridge.quitApp();
+  });
   el.refreshTabsBtn?.addEventListener("click", () => {
     void Promise.all([renderSessionTabs(), refreshDesktopScan()]);
   });
 
   document.addEventListener("keydown", async (event) => {
     if (event.key === "Escape" && expanded && !el.voiceConsentDialog?.open) {
+      if (voiceModeActive || voice.isListening()) {
+        exitVoiceMode(false);
+        return;
+      }
       await setExpanded(false);
     }
   });
 
-  // IME-safe Enter to submit task
   el.taskInput.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
@@ -592,58 +879,9 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  // Planning submission (never executes without user approval)
   el.taskForm.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (orchestrator.isExecuting()) return;
-
-    const userRequest = el.taskInput?.value.trim() ?? "";
-    if (!userRequest) return;
-
-    showError(null);
-    clearPlanCards();
-    setOrbState("planning");
-    if (el.planBtn) el.planBtn.disabled = true;
-
-    try {
-      const provider = createActiveProvider();
-      const result = await orchestrator.createPlan(provider, userRequest);
-
-      if (result.kind === "error") {
-        setOrbState("error");
-        showError(result.message);
-        announce(result.message);
-        return;
-      }
-
-      if (result.kind === "clarification") {
-        setOrbState("idle");
-        if (el.clarificationCard && el.clarificationText) {
-          el.clarificationText.textContent =
-            result.plan.clarificationQuestion ?? result.plan.summary;
-          el.clarificationCard.hidden = false;
-        }
-        announce("Clarification needed before planning.");
-        return;
-      }
-
-      pendingPlan = {
-        plan: result.plan,
-        userRequest,
-        repaired: result.repaired,
-      };
-      setOrbState("awaiting_approval");
-      if (el.planSummary) el.planSummary.textContent = result.plan.summary;
-      if (el.planRepairedNote) el.planRepairedNote.hidden = !result.repaired;
-      renderPlanSteps(result.plan.actions, false);
-      if (el.planReviewCard) el.planReviewCard.hidden = false;
-      if (el.approvePlanBtn) el.approvePlanBtn.hidden = false;
-      if (el.discardPlanBtn) el.discardPlanBtn.hidden = false;
-      if (el.cancelExecBtn) el.cancelExecBtn.hidden = true;
-      announce("Action plan ready for review. Approve to execute.");
-    } finally {
-      if (el.planBtn) el.planBtn.disabled = false;
-    }
+    await runPlanning(el.taskInput?.value ?? "", false);
   });
 
   el.discardPlanBtn?.addEventListener("click", () => {
@@ -652,96 +890,46 @@ async function bootstrap(): Promise<void> {
     announce("Plan discarded.");
   });
 
-  el.approvePlanBtn?.addEventListener("click", async () => {
-    if (!pendingPlan || orchestrator.isExecuting()) return;
-    const { plan, userRequest } = pendingPlan;
-    const provider = createActiveProvider();
-
-    showError(null);
-    setOrbState("executing");
-    if (el.approvePlanBtn) el.approvePlanBtn.hidden = true;
-    if (el.discardPlanBtn) el.discardPlanBtn.hidden = true;
-    if (el.cancelExecBtn) el.cancelExecBtn.hidden = false;
-
-    try {
-      const report: ExecutionRunReport = await orchestrator.executeApprovedPlan(
-        plan,
-        { userRequest, providerId: provider.id, model: provider.model },
-        {
-          onStepUpdate: (steps) => {
-            renderPlanSteps(steps, true);
-          },
-        },
-      );
-
-      renderPlanSteps(report.steps, true);
-      store.appendHistory(report);
-      renderHistory();
-      await Promise.all([renderSessionTabs(), refreshChromeStatus(), refreshDesktopScan()]);
-
-      if (report.outcome === "completed") {
-        setOrbState("idle");
-        announce("All approved actions completed and verified.");
-      } else if (report.outcome === "cancelled") {
-        setOrbState("idle");
-        showError("Execution cancelled by user.");
-      } else {
-        setOrbState("error");
-        showError("One or more actions failed. Check step details above.");
-      }
-    } catch (err) {
-      setOrbState("error");
-      showError(err instanceof Error ? err.message : "Execution failed.");
-    } finally {
-      if (el.cancelExecBtn) el.cancelExecBtn.hidden = true;
-      if (el.discardPlanBtn) {
-        el.discardPlanBtn.hidden = false;
-        el.discardPlanBtn.textContent = "Close Result";
-      }
-    }
-  });
+  el.approvePlanBtn?.addEventListener("click", () => void runExecution());
 
   el.cancelExecBtn?.addEventListener("click", () => {
     orchestrator.cancelExecution();
     announce("Cancelling execution...");
   });
 
-  // Voice input (click-to-talk with explicit consent)
-  const triggerVoiceCapture = () => {
+  const beginVoiceModeSession = async () => {
+    voiceModeActive = true;
+    updateVoiceModeUI();
+    await speakIfEnabled("ORBI Voice Mode ready. What would you like me to do?");
+    if (voiceModeActive) {
+      startVoiceListening("listening_task");
+    }
+  };
+
+  el.voiceModeBtn?.addEventListener("click", () => {
+    if (voiceModeActive) {
+      exitVoiceMode(false);
+      return;
+    }
+    if (!prefs.voiceConsentAccepted && el.voiceConsentDialog) {
+      pendingConsentAction = "voice_mode";
+      el.voiceConsentDialog.showModal();
+      return;
+    }
+    void beginVoiceModeSession();
+  });
+
+  el.voiceBtn?.addEventListener("click", () => {
     if (voice.isListening()) {
       voice.stop();
       return;
     }
-    showError(null);
-    voice.startClickToTalk({
-      onInterim: (text) => {
-        if (el.voiceBannerText) el.voiceBannerText.textContent = `Listening: "${text}"`;
-      },
-      onFinal: (text) => {
-        if (el.taskInput) {
-          el.taskInput.value = text;
-          el.taskInput.focus();
-        }
-        announce(`Captured voice command: ${text}`);
-      },
-      onError: (message) => {
-        showError(message);
-        setOrbState("idle");
-      },
-      onListeningChange: (listening) => {
-        if (el.voiceBanner) el.voiceBanner.hidden = !listening;
-        if (el.voiceBtn) el.voiceBtn.setAttribute("aria-pressed", String(listening));
-        setOrbState(listening ? "listening" : "idle");
-      },
-    });
-  };
-
-  el.voiceBtn?.addEventListener("click", () => {
     if (!prefs.voiceConsentAccepted && el.voiceConsentDialog) {
+      pendingConsentAction = "mic";
       el.voiceConsentDialog.showModal();
       return;
     }
-    triggerVoiceCapture();
+    startVoiceListening("listening_task");
   });
 
   el.voiceConsentDialog?.addEventListener("close", () => {
@@ -750,20 +938,23 @@ async function bootstrap(): Promise<void> {
     if (choice === "accept") {
       prefs = { ...prefs, voiceEnabled: true, voiceConsentAccepted: true };
       store.savePreferences(prefs);
-      triggerVoiceCapture();
+      if (pendingConsentAction === "voice_mode") {
+        void beginVoiceModeSession();
+      } else {
+        startVoiceListening("listening_task");
+      }
     }
   });
 
   el.voiceStopBtn?.addEventListener("click", () => voice.stop());
+  el.voiceModeExitBtn?.addEventListener("click", () => exitVoiceMode(false));
 
-  // History clear
   el.clearHistoryBtn?.addEventListener("click", () => {
     store.clearHistory();
     renderHistory();
     announce("Execution history cleared.");
   });
 
-  // Settings handlers
   el.providerSelect?.addEventListener("change", () => {
     const nextProvider = (el.providerSelect?.value ?? "mock") as ProviderId;
     prefs = { ...prefs, selectedProvider: nextProvider };
@@ -845,6 +1036,24 @@ async function bootstrap(): Promise<void> {
     } catch (err) {
       showError(err instanceof Error ? err.message : "Failed to launch Google Chrome.");
     }
+  });
+
+  el.speakResponsesToggle?.addEventListener("change", () => {
+    prefs = { ...prefs, speakResponses: Boolean(el.speakResponsesToggle?.checked) };
+    store.savePreferences(prefs);
+  });
+
+  el.voiceAutoConfirmToggle?.addEventListener("change", () => {
+    prefs = { ...prefs, voiceAutoConfirm: Boolean(el.voiceAutoConfirmToggle?.checked) };
+    store.savePreferences(prefs);
+  });
+
+  el.testVoiceBtn?.addEventListener("click", () => {
+    if (!speaker.isSupported()) {
+      announce("Text-to-Speech is unavailable in this runtime.");
+      return;
+    }
+    void speaker.speak("ORBI voice output is ready.");
   });
 }
 

@@ -10,6 +10,8 @@ export interface OrbiPreferences {
   selectedModels: Record<ProviderId, string>;
   voiceEnabled: boolean;
   voiceConsentAccepted: boolean;
+  speakResponses: boolean;
+  voiceAutoConfirm: boolean;
 }
 
 export const DEFAULT_PREFERENCES: OrbiPreferences = {
@@ -21,6 +23,8 @@ export const DEFAULT_PREFERENCES: OrbiPreferences = {
   },
   voiceEnabled: false,
   voiceConsentAccepted: false,
+  speakResponses: true,
+  voiceAutoConfirm: true,
 };
 
 export interface StorageBackend {
@@ -55,6 +59,8 @@ export class OrbiLocalStore {
         },
         voiceEnabled: Boolean(parsed.voiceEnabled),
         voiceConsentAccepted: Boolean(parsed.voiceConsentAccepted),
+        speakResponses: parsed.speakResponses !== false,
+        voiceAutoConfirm: parsed.voiceAutoConfirm !== false,
       };
     } catch {
       return structuredClone(DEFAULT_PREFERENCES);

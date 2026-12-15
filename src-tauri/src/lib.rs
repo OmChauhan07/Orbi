@@ -16,7 +16,8 @@ use crate::desktop::{
     scan_visible_desktop,
 };
 use crate::providers::{
-    GeneratePlanRequest, ProviderCommandError, ProviderConnectionResult, gemini, groq,
+    GeneratePlanRequest, ProviderCommandError, ProviderConnectionResult, VoiceTranscriptionResult,
+    gemini, groq, validate_audio_mime,
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -251,6 +252,55 @@ async fn open_desktop_app(
     open_allowlisted_desktop_app(app_id, profile, &cdp, headless).await
 }
 
+const MAX_AUDIO_BASE64_LEN: usize = 10_000_000;
+
+#[tauri::command]
+async fn transcribe_voice_audio(
+    app: tauri::AppHandle,
+    audio_base64: String,
+    mime_type: String,
+    preferred_provider: Option<ProviderKind>,
+) -> Result<VoiceTranscriptionResult, String> {
+    if audio_base64.trim().is_empty() || audio_base64.len() > MAX_AUDIO_BASE64_LEN {
+        return Err(ProviderCommandError::new(
+            "UNKNOWN",
+            "Recorded audio snippet is empty or exceeds the 10 MB limit.",
+            false,
+        )
+        .into_command_err());
+    }
+
+    let clean_mime = validate_audio_mime(&mime_type).map_err(ProviderCommandError::into_command_err)?;
+    let dir = app_data_dir(&app).ok();
+
+    let order: Vec<ProviderKind> = match preferred_provider {
+        Some(ProviderKind::Gemini) => vec![ProviderKind::Gemini, ProviderKind::Groq],
+        Some(ProviderKind::Groq) | None => vec![ProviderKind::Groq, ProviderKind::Gemini],
+    };
+
+    for kind in order {
+        if let Some(resolved) = resolve_api_key(kind, dir.as_deref()) {
+            let text = match kind {
+                ProviderKind::Groq => groq::transcribe_audio(&resolved.value, &audio_base64, clean_mime).await,
+                ProviderKind::Gemini => gemini::transcribe_audio(&resolved.value, &audio_base64, clean_mime).await,
+            }
+            .map_err(ProviderCommandError::into_command_err)?;
+
+            return Ok(VoiceTranscriptionResult {
+                text,
+                provider_id: kind.as_str().to_string(),
+            });
+        }
+    }
+
+    Err(ProviderCommandError::new(
+        "NOT_CONFIGURED",
+        "Browser SpeechRecognition is unavailable here, and no Groq or Gemini API key is configured for audio transcription fallback.",
+        false,
+    )
+    .into_command_err())
+}
+
 fn toggle_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let visible = window.is_visible().unwrap_or(true);
@@ -322,7 +372,8 @@ pub fn run() {
             browser_close_orbi_tab,
             browser_list_orbi_tabs,
             scan_desktop_apps,
-            open_desktop_app
+            open_desktop_app,
+            transcribe_voice_audio
         ])
         .run(tauri::generate_context!())
         .expect("error while running ORBI desktop application");

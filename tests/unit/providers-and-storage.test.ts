@@ -6,10 +6,14 @@ import {
 import { MAX_HISTORY_ENTRIES, OrbiLocalStore } from "../../src/storage/local-store";
 import {
   VoiceController,
+  VoiceSpeaker,
+  parseVoiceDecision,
+  summarizeExecutionForSpeech,
+  summarizePlanForSpeech,
   type SpeechRecognitionLike,
 } from "../../src/voice/voice-controller";
 
-describe("providers, local store, and voice controller", () => {
+describe("providers, local store, and voice mode", () => {
   it("parses structured Rust provider errors cleanly", () => {
     const rateErr = parseRustProviderError(
       JSON.stringify({ code: "RATE_LIMITED", message: "429 quota", retryable: false }),
@@ -97,8 +101,9 @@ describe("providers, local store, and voice controller", () => {
   });
 
   it("handles voice input gracefully when unsupported or active", () => {
-    const unsupported = new VoiceController(null);
+    const unsupported = new VoiceController({ speechCtor: null, transcriber: null });
     expect(unsupported.isSupported()).toBe(false);
+    expect(unsupported.getBackend()).toBe("unavailable");
     let capturedError = "";
     expect(
       unsupported.startClickToTalk({
@@ -131,8 +136,9 @@ describe("providers, local store, and voice controller", () => {
       abort(): void {}
     }
 
-    const supported = new VoiceController(FakeSpeech);
+    const supported = new VoiceController({ speechCtor: FakeSpeech, transcriber: null });
     expect(supported.isSupported()).toBe(true);
+    expect(supported.getBackend()).toBe("speech-recognition");
     let finalTranscript = "";
     const states: boolean[] = [];
     supported.startClickToTalk({
@@ -146,5 +152,47 @@ describe("providers, local store, and voice controller", () => {
 
     expect(finalTranscript).toBe("Open Claude");
     expect(states).toEqual([true, false]);
+  });
+
+  it("parses voice confirmation decisions strictly without approving ambiguous speech", () => {
+    expect(parseVoiceDecision("Approve")).toBe("approve");
+    expect(parseVoiceDecision("Yes, execute!")).toBe("approve");
+    expect(parseVoiceDecision("Execute")).toBe("approve");
+    expect(parseVoiceDecision("Go ahead.")).toBe("approve");
+    expect(parseVoiceDecision("Cancel")).toBe("cancel");
+    expect(parseVoiceDecision("No.")).toBe("cancel");
+    expect(parseVoiceDecision("maybe later")).toBe("ambiguous");
+
+    const planSummary = summarizePlanForSpeech({
+      summary: "Detected 2 target(s) (supabase, firebase).",
+      needsClarification: false,
+      actions: [
+        { id: "a1", tool: "open_tab", args: { url: "https://supabase.com" }, reason: "Open" },
+        { id: "a2", tool: "open_tab", args: { url: "https://firebase.google.com" }, reason: "Open" },
+      ],
+    });
+    expect(planSummary).toContain("2 actions ready");
+    expect(planSummary).toContain("Say Approve to execute");
+
+    const execSummary = summarizeExecutionForSpeech({
+      id: "r1",
+      timestampIso: new Date().toISOString(),
+      userRequest: "test",
+      providerId: "mock",
+      model: "mock",
+      summary: "test",
+      outcome: "completed",
+      steps: [
+        {
+          action: { id: "a1", tool: "open_tab", args: { url: "https://supabase.com" }, reason: "Open" },
+          status: "completed",
+          detail: "OK",
+        },
+      ],
+    });
+    expect(execSummary).toContain("Completed all 1 action");
+
+    const speaker = new VoiceSpeaker(null);
+    expect(speaker.isSupported()).toBe(false);
   });
 });

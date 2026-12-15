@@ -17,7 +17,7 @@ ORBI is a standalone Windows desktop application built with **Tauri 2 (Rust)** a
   - `close_ORBI_tab` only closes tab IDs created and tracked by ORBI in the current session.
 - **Local Chrome CDP Driver:** Launches and controls Google Chrome on Windows via direct localhost Chrome DevTools Protocol (`127.0.0.1`) with an isolated ORBI profile directory, verifying tab state after every action.
 - **Credentials & Privacy:** API keys are resolved in Rust from Windows Credential Manager (`keyring`) or a gitignored local `.env` file (`GEMINI_API_KEY`, `GROQ_API_KEY`)—never bundled into the frontend or logged.
-- **Click-to-Talk Voice Input:** Optional user-initiated push-to-talk with first-use consent disclosure, live active-mic indicator, and full text fallback.
+- **Interactive Voice Mode & Audio:** User-initiated **Voice Mode** and **Mic** input (Web Speech API with automatic `MediaRecorder` -> Rust Groq Whisper / Gemini audio transcription fallback in WebView2), spoken plan/result feedback via Text-to-Speech, voice confirmation (`"Approve"` / `"Cancel"`), first-use privacy consent, active mic indicator, and full text fallback.
 
 ## Quick Start
 

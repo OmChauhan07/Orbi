@@ -133,3 +133,26 @@ Durable ledger of substantive instructions, scope decisions, and corrections giv
 
 ### Files / evidence
 - `AGENTS.md`, `docs/AGENT_PROMPT_LOG.md`
+
+---
+
+## P-007 — Add full interactive Voice Mode (STT fallback, TTS, and voice confirmation)
+- **Date:** 2026-12-15
+- **Agent:** Antigravity
+- **Related:** Phase 5; FR-010, FR-022, FR-023
+- **Status:** Completed
+- **Prompt type:** Verbatim user instruction
+
+### Prompt
+> also add voice mode in this as well for interactions and all.
+
+### Outcome
+- Upgraded `src/voice/voice-controller.ts` with dual STT backends (browser `SpeechRecognition` + `MediaRecorder` fallback to Rust `transcribe_voice_audio`), `VoiceSpeaker` (`window.speechSynthesis` TTS), `parseVoiceDecision` (`"Approve"` / `"Cancel"`), and speech summaries for plans and execution outcomes.
+- Added Rust `transcribe_voice_audio` in `src-tauri/src/lib.rs`, `providers/groq.rs` (`whisper-large-v3-turbo` multipart upload), and `providers/gemini.rs` (`gemini-2.5-flash` `inlineData`).
+- Wired **Voice Mode: Off / On**, **Mic**, **Exit Voice Mode**, and **Voice Mode & Audio** settings (`Speak plans and results aloud`, `Auto-listen for Approve/Cancel`, `Test Voice Output`) in `index.html`, `src/styles.css`, `src/storage/local-store.ts`, and `src/main.ts`.
+- Added unit tests for voice decision parsing, speech summaries, and TTS fallback, then verified `npm run check`, `cargo test`, `tauri build --no-bundle`, and pushed to `origin/main`.
+
+### Files / evidence
+- `src-tauri/Cargo.toml`, `src-tauri/src/lib.rs`, `src-tauri/src/providers/mod.rs`, `src-tauri/src/providers/gemini.rs`, `src-tauri/src/providers/groq.rs`
+- `index.html`, `src/styles.css`, `src/main.ts`, `src/storage/local-store.ts`, `src/voice/voice-controller.ts`, `README.md`
+- `tests/unit/providers-and-storage.test.ts`

@@ -130,12 +130,20 @@
             ></textarea>
             <div class="form-actions">
               <button
+                id="voice-mode-btn"
+                type="button"
+                class="secondary-button"
+                aria-pressed="false"
+              >
+                Voice Mode: Off
+              </button>
+              <button
                 id="voice-btn"
                 type="button"
                 class="secondary-button"
                 aria-pressed="false"
               >
-                Mic (Push-to-Talk)
+                Mic
               </button>
               <button id="plan-btn" type="submit" class="primary-button">
                 Generate Plan
@@ -145,7 +153,10 @@
 
           <div id="voice-banner" class="alert-banner info" hidden>
             <span id="voice-banner-text">Microphone active — listening...</span>
-            <button id="voice-stop-btn" type="button" class="icon-button">Stop Mic</button>
+            <div class="voice-banner-actions">
+              <button id="voice-stop-btn" type="button" class="icon-button">Stop Mic</button>
+              <button id="voice-mode-exit-btn" type="button" class="icon-button" hidden>Exit Voice Mode</button>
+            </div>
           </div>
 
           <div id="error-banner" class="alert-banner error" role="alert" hidden></div>
@@ -296,6 +307,27 @@
               </button>
             </div>
           </section>
+
+          <section class="card" aria-label="Voice mode settings">
+            <h2 class="section-heading">Voice Mode &amp; Audio</h2>
+            <div class="status-row">
+              <span>Input backend</span>
+              <strong id="voice-backend-status">Checking...</strong>
+            </div>
+            <label class="checkbox-row" for="speak-responses-toggle">
+              <input id="speak-responses-toggle" type="checkbox" />
+              <span>Speak plans and results aloud (Text-to-Speech)</span>
+            </label>
+            <label class="checkbox-row" for="voice-autoconfirm-toggle">
+              <input id="voice-autoconfirm-toggle" type="checkbox" />
+              <span>In Voice Mode, listen for "Approve" or "Cancel" after planning</span>
+            </label>
+            <div class="card-actions">
+              <button id="test-voice-btn" type="button" class="secondary-button">
+                Test Voice Output
+              </button>
+            </div>
+          </section>
         </section>
 
         <footer class="panel-footer">
@@ -305,14 +337,15 @@
 
       <!-- First-use Voice Consent Modal -->
       <dialog id="voice-consent-dialog" class="modal-dialog" aria-labelledby="voice-consent-title">
-        <h1 id="voice-consent-title" class="modal-title">Enable Click-to-Talk Voice Input?</h1>
+        <h1 id="voice-consent-title" class="modal-title">Enable ORBI Voice Mode?</h1>
         <p class="card-text">
-          ORBI never listens in the background. When you click the Mic button, audio is processed
-          by your runtime's speech recognition engine only while the mic indicator is active.
+          ORBI never listens silently in the background. Audio is captured only when you activate
+          Mic or Voice Mode (with the active indicator visible). If Web Speech is unavailable,
+          recordings are transcribed via your configured Groq or Gemini key.
         </p>
         <form method="dialog" class="card-actions">
           <button value="cancel" class="secondary-button" autofocus>Cancel</button>
-          <button value="accept" class="primary-button">Enable Click-to-Talk</button>
+          <button value="accept" class="primary-button">Enable Voice Mode</button>
         </form>
       </dialog>
 

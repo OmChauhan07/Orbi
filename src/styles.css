@@ -269,6 +269,26 @@ body {
   background: rgba(51, 65, 85, 0.95);
 }
 
+.secondary-button[aria-pressed="true"] {
+  border-color: #fda4af;
+  background: rgba(190, 18, 60, 0.3);
+  color: #ffe4e6;
+}
+
+.voice-banner-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
 .primary-button {
   border: 1px solid #0ea5e9;
   background: var(--accent-strong);
