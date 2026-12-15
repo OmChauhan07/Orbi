@@ -1,0 +1,26 @@
+[package]
+name = "orbi"
+version = "0.1.0"
+description = "ORBI — Open-source, model-agnostic desktop AI browser agent"
+authors = ["ORBI Contributors"]
+edition = "2021"
+
+[lib]
+name = "orbi_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+dotenvy = "0.15"
+keyring = { version = "3.6", features = ["windows-native"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json", "http2", "charset", "system-proxy"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = ["tray-icon"] }
+tokio = { version = "1", features = ["time", "sync"] }
+url = "2.5"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
